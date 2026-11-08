@@ -177,10 +177,12 @@ def month_range(month: str) -> tuple[str, str]:
 #      lists matched on distinctive names; all twelve U.S. lists
 #   3  8 Nov 2026: loan-agreement boilerplate weighed as such; borrowing not
 #      taken for pledged IP; the most telling passage quoted; U.S. places
-#      (Panama City FL, Moscow ID, Malta NY…) not taken for foreign ones;
-#      subsidiaries reach their parent's SEC filings; bail-in and
+#      (Panama City FL, Moscow ID, Malta NY…) not taken for foreign ones
+#      (deployed as dd36b00)
+#   4  8 Nov 2026: subsidiaries reach their parent's SEC filings; bail-in and
 #      enforceability clauses weighed as boilerplate; holders under 5% dropped
-RULES_VERSION = 3
+# Once a version is deployed, a further change takes the next number.
+RULES_VERSION = 4
 
 
 def rescreen_before(days: int = 30, now: datetime | None = None) -> str:
