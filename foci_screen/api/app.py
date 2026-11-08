@@ -49,6 +49,7 @@ from ..notify import render as render_notice
 from ..notify.gmail import GmailNotifier
 from ..notify.mailer import LABEL as LABEL_OF_MAIL
 from ..notify.mailer import Mailer
+from ..risk import catalogue as rule_catalogue
 from ..store import DRIVER_MISSING, Store, annotate_diff, postgres_driver_available
 from . import auth
 from .schemas import (
@@ -3177,6 +3178,9 @@ def list_rules(store: Store = Depends(tenant_store)) -> dict:
         override = settings.get(rule_id)
         rows.append({
             "rule_id": rule_id,
+            # What makes it fire and the regulation it bears on: what a
+            # notice's Basis line cites for the same rule.
+            **rule_catalogue.describe(rule_id),
             "category": measured.get("category") or catalogue.get(rule_id, ""),
             "enabled": override["enabled"] if override else True,
             "weight": override["weight"] if override else 1.0,

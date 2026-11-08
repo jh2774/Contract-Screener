@@ -181,8 +181,13 @@ def month_range(month: str) -> tuple[str, str]:
 #      (deployed as dd36b00)
 #   4  8 Nov 2026: subsidiaries reach their parent's SEC filings; bail-in and
 #      enforceability clauses weighed as boilerplate; holders under 5% dropped
+#      (deployed as b9fc2cf)
+#   5  8 Nov 2026: a passive (Schedule 13G) holding no longer makes half of a
+#      compound flag; a contractor's first screen no longer scored as if every
+#      document were news; a credit agreement's "Bankruptcy Event" definition
+#      weighed as one; every flag says what was found, in a sentence or two
 # Once a version is deployed, a further change takes the next number.
-RULES_VERSION = 4
+RULES_VERSION = 5
 
 
 def rescreen_before(days: int = 30, now: datetime | None = None) -> str:

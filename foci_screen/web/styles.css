@@ -706,6 +706,11 @@ tr.rule-off .rule-toggle { opacity: 1; }
   vertical-align: 1px;
 }
 
+.signal .summary {
+  font-weight: 600;
+  margin: 4px 0 2px;
+}
+
 .notice-body {
   font-family: var(--mono);
   font-size: 12.5px;

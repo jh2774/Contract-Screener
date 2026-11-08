@@ -223,6 +223,10 @@ class Signal(Serialisable):
     # What changed to produce it, where something did: text added to a document
     # since it was last read, a document first seen, an award record moving.
     change: str = ""
+    # What was found, in a sentence or two: what a notice says first ("Why
+    # flagged"). The rationale is what lies beyond it — why it matters, what
+    # could follow, and any reason the evidence was weighed down.
+    summary: str = ""
 
     def severity_rank(self) -> int:
         return SEVERITY_ORDER.index(self.severity) if self.severity in SEVERITY_ORDER else 0

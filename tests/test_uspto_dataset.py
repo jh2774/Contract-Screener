@@ -204,7 +204,7 @@ def test_a_dataset_lien_fires_the_recorded_lien_rule(dataset):
     rule = [s for s in signals if s.rule_id == "IPCOL-USPTO-01"]
     assert len(rule) == 1
     assert rule[0].jurisdiction == "Cayman Islands"
-    assert "2 propert" in rule[0].rationale     # the outstanding count, not the recorded 3
+    assert "2 of the contractor's patent propert" in rule[0].summary  # outstanding, not 3
 
 
 def test_the_dataset_classification_covers_unusual_wording(dataset):

@@ -886,10 +886,7 @@ class Screener:
         # baseline scan as urgent. Damp it unless the evidence is independently strong.
         seen_before = self.store.previous_signal_ids(entity.key(), exclude_run=run_id)
         if not seen_before:
-            for s in signals:
-                if s.severity not in ("critical",):
-                    s.is_new = False
-                    s.change = ""
+            engine.as_baseline(signals)
 
         finding = engine.build_finding(entity, contracts, signals, run_id=run_id)
         finding.coverage = coverage

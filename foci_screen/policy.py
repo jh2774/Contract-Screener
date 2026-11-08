@@ -303,6 +303,20 @@ def _at_least(severity: str, floor: str) -> bool:
         return False
 
 
+def setting_note(policy: ScreeningPolicy, severity: str, reason: str) -> str:
+    """Which of the site's settings raised a notice, in words, for the notice
+    itself: the reader can find the same setting on the Screening page."""
+    if reason.startswith("Always notify"):
+        return (f"{reason} This is the “Always notify” setting under “What "
+                f"raises a notice” on FOCI-Screener's Screening page.")
+    when = ("each piece of evidence once, when it is first found"
+            if policy.notice_mode == "first_seen"
+            else "only evidence that is new since the previous screen")
+    return (f"The finding is rated {severity.upper()}. FOCI-Screener's Screening page "
+            f"(“What raises a notice”) is set to raise a notice for findings "
+            f"rated {policy.notice_min_severity.upper()} or above, {when}.")
+
+
 def decide_notice(severity: str, signals: list, policy: ScreeningPolicy,
                   already_notified: set[str]) -> NoticeDecision:
     """Whether a finding should become a draft notice, and why.

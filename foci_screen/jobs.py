@@ -33,7 +33,7 @@ from .connectors.browser import BrowserRenderer
 from .httpclient import HttpClient
 from .notify import render as render_notice
 from .pipeline import Screener, ScreenOptions
-from .policy import decide_notice, policy_for
+from .policy import decide_notice, policy_for, setting_note
 from .store import Store
 
 log = logging.getLogger("foci.jobs")
@@ -157,14 +157,17 @@ def raise_notices(store: Store, findings, run_id: str,
             continue
         notice_id = queue_notice(store, finding, run_id,
                                  signal_ids=decision.signal_ids,
-                                 trigger_reason=decision.reason)
+                                 trigger_reason=decision.reason,
+                                 setting=setting_note(policy, finding.severity,
+                                                      decision.reason))
         store.supersede_pending(finding.entity.key(), by_notice_id=notice_id)
         raised.append(notice_id)
     return raised, held
 
 
 def queue_notice(store: Store, finding, run_id: str, *,
-                 signal_ids: list[str] | None = None, trigger_reason: str = "") -> str:
+                 signal_ids: list[str] | None = None, trigger_reason: str = "",
+                 setting: str = "") -> str:
     """Persist a notice in `pending` — nothing is addressed without a human."""
     officer = finding.top_officer()
     return store.create_notice(
@@ -175,7 +178,7 @@ def queue_notice(store: Store, finding, run_id: str, *,
         recipient=officer.email,
         officer_confidence=officer.confidence if officer.is_addressable else "unresolved",
         subject=render_notice.subject_for(finding),
-        body_text=render_notice.render_text(finding, run_id=run_id),
+        body_text=render_notice.render_text(finding, run_id=run_id, setting=setting),
         status="pending",
         # Every signal in the finding is recorded as covered, not only the
         # ones that tipped it over: the draft describes all of them, so all of

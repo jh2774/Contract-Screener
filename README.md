@@ -320,6 +320,31 @@ are real addresses (`JANE.DOE.N00019@JSF.MIL`). Preference order:
 The confidence and its basis are printed in the notice footer so a recipient who is not the
 cognisant KO can redirect it.
 
+### What a notice says about each flag
+
+```
+  1. [MEDIUM] Beneficial owner of the contractor organised in Bermuda
+     Why flagged: Invesco Ltd., organised in Bermuda, reports owning 10.1% of a class of
+                  shares in Amentum Holdings, Inc. (Schedule 13G/A filed 2026-05-07). Its
+                  Schedule 13G certifies a passive investment.
+     Details:     Why it matters, what could follow, and any reason the evidence was
+                  weighed down.
+     Source text: "the passage, word for word"
+     Reference:   the document to open
+     Basis:       Regulation: 32 CFR 117.11 (…) https://www.ecfr.gov/current/title-32/section-117.11
+                  Screen rule: FOCI-OWNER-01 (FOCI-Screener Rules page), which fires when …
+```
+
+**Why flagged** is what was found, in a sentence or two, written by the rule that found it
+(`Signal.summary`); if the evidence was weighed down, its second sentence says so ("It is a
+default the agreement provides for, not one that has happened"). **Details** is what lies
+beyond that. **Basis** names the regulation the finding bears on, with its eCFR link, and the
+screen's own rule and what makes it fire. Both come from `risk/catalogue.py`, which the Rules
+page shows too. A regulation is cited as what makes the finding matter, not as a violation:
+the screen cannot know, for one, whether a contractor has already told DCSA about a foreign
+owner. A line near the end says which setting on the Screening page raised the notice. In the
+HTML copy the flag headings and labels are bold.
+
 ---
 
 ## Calibration

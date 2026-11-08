@@ -219,6 +219,9 @@ class EdgarConnector:
         resp = self.http.get(SUBMISSIONS.format(cik=cik))
         recent = (((resp.get("json") or {}).get("filings") or {}).get("recent") or {})
         forms = recent.get("form") or []
+        # Whose shares they are, so a notice can say "10% of Acme Holdings"
+        # rather than "of the company".
+        company = (resp.get("json") or {}).get("name") or ""
 
         def col(name: str, i: int) -> str:
             values = recent.get(name) or []
@@ -266,7 +269,7 @@ class EdgarConnector:
                           f"(EDGAR code): {h['place_code'] or 'not stated'}."),
                     published=filed, doc_type=form,
                     meta={"ownership": True, "cik": cik, "accession": accession,
-                          "form": form, "holder": h["name"],
+                          "form": form, "holder": h["name"], "company": company,
                           "percent": h["percent"], "person_type": h["type"],
                           "place_code": h["place_code"]}))
         return docs

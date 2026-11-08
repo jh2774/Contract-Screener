@@ -154,7 +154,10 @@ def test_the_officers_notice_names_sources_and_says_what_was_not_checked():
                   "USPTO patent liens": "not checked: the site has no USPTO key"})
     text = render.render_text(finding)
     assert "China named in an SEC filing" in text
-    assert "Basis:       SEC EDGAR | rule FOCI-MENTION-01" in text
+    assert ("Basis:       Regulation: 32 CFR 117.11 (foreign ownership, control or "
+            "influence of a cleared contractor) https://www.ecfr.gov/current/title-32/"
+            "section-117.11") in text
+    assert "Screen rule: FOCI-MENTION-01 (FOCI-Screener Rules page)" in text
     assert "SOURCES NOT FULLY CHECKED\n  - USPTO patent liens: not checked" in text
     assert render.has_disclaimer(text), "the limitations statement is unchanged"
 

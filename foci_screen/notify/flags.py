@@ -118,7 +118,31 @@ def found_text(signal: dict, limit: int = 320) -> str:
                   if fields.get(k, "").strip()]
         if picked:
             return excerpt("; ".join(picked), limit + 200)
+    if signal.get("rule_id", "").startswith(PASSAGE_RULES):
+        evidence = clipped(evidence)
     return excerpt(evidence, limit)
+
+
+# Rules whose evidence is a window cut from a document's prose, so its ends
+# fall mid-word. Every other rule's evidence is a record the screen wrote whole.
+PASSAGE_RULES = ("IPCOL-01", "IPXFER-01", "FOCI-JURIS-", "FOCI-MENTION-")
+
+
+def clipped(text: str) -> str:
+    """A passage cut from a longer text, without the half-words at its ends:
+    "…Agreement Exhibit E …" rather than "ercreditor Agreement Exhibit E …".
+
+    Only for a window the rules cut (about 100 characters either side of the
+    match): a shorter text is a whole sentence. Done here, when quoting, and
+    not to the evidence itself, whose text is part of each signal's id."""
+    flat = " ".join((text or "").split())
+    if len(flat) < 150:
+        return flat
+    if flat[0].islower() and " " in flat:
+        flat = "…" + flat.split(" ", 1)[1]
+    if flat[-1].isalnum() and " " in flat:
+        flat = flat.rsplit(" ", 1)[0] + "…"
+    return flat
 
 
 # -------------------------------------------------------------- the items
@@ -159,6 +183,7 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
         points.append({
             "severity": s.get("severity", ""),
             "title": title_of(s),
+            "summary": s.get("summary", ""),
             "found": found_text(s),
             "change": next((x.get("change") for x in group if x.get("change")), ""),
             "why": excerpt(s.get("rationale", ""), 600),
@@ -354,6 +379,8 @@ def detail_lines(item: dict) -> list[str]:
     for p in item.get("points") or []:
         label = LABEL.get(p["severity"], p["severity"].upper())
         out += _wrap(f"• [{label}] {p['title']}", bullet)
+        if p.get("summary"):
+            out += _wrap(p["summary"], under)
         if p.get("found"):
             out += _wrap(f'Found: "{p["found"]}"', under)
         if p.get("change"):
@@ -508,6 +535,8 @@ def _details_html(item: dict) -> str:
                                           if p.get("url") else "")) if x)
             details.append(
                 '<li style="margin:6px 0">' + _pill(p["severity"]) + f" {e(p['title'])}"
+                + (f'<div style="color:#1c1c1c;font-weight:bold">{e(p["summary"])}</div>'
+                   if p.get("summary") else "")
                 + (f'<div style="color:#333">Found: &ldquo;{e(p["found"])}&rdquo;</div>'
                    if p.get("found") else "")
                 + (f'<div style="color:#333"><strong>What changed:</strong> '

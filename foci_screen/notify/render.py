@@ -9,10 +9,13 @@ overstates its confidence gets the whole feed ignored — or worse, gets acted o
 from __future__ import annotations
 
 import html
+import re
 from email.message import EmailMessage
 from pathlib import Path
 
 from ..models import Finding, Signal
+from ..risk import catalogue
+from ..risk.engine import first_sentence
 from . import flags
 
 SEVERITY_LABEL = {
@@ -70,25 +73,84 @@ def _fmt_money(value: float) -> str:
     return f"${value:,.0f}"
 
 
-def _signal_block(sig: Signal, index: int) -> str:
+# Under each flag, in this order (see `_signal_block`):
+#
+#   1. [HIGH] Compound risk: a Bermuda connection and IP pledged to lenders
+#      Why flagged: what was found, in a sentence or two — enough to see the
+#                   problem at a glance.
+#      Details:     what lies beyond it: why it matters, what could follow, and
+#                   any reason the evidence was weighed down.
+#      Source text: "the passage, word for word"
+#      Reference:   the document to open
+#      Basis:       Regulation: the rule it bears on, with its eCFR link
+#                   Screen rule: the screen's own rule, and what makes it fire
+#
+# The labels are what the HTML copy sets in bold (`notice_html`), so a
+# reviewer's edits to the text keep the layout.
+FIELD = " " * 5
+LABEL_WIDTH = 13
+LABELS = ("Why flagged:", "Details:", "Source text:", "Reference:", "Basis:")
+BOLD_LABELS = ("Why flagged:", "Details:", "Reference:", "Basis:")
+
+# Evidence the screen wrote itself rather than quoted: a pairing of two other
+# flags, or an 8-K's item code, which the title already says.
+_NOT_QUOTED = ("COMPOUND-", "EDGAR-8K-")
+
+
+def _field(label: str, value: str) -> str:
+    return f"{FIELD}{label:<{LABEL_WIDTH}}{value}"
+
+
+def _signal_block(sig: Signal, index: int, numbers: dict[str, int] | None = None) -> str:
     as_dict = sig.to_dict()
-    lines = [
-        f"  {index}. [{SEVERITY_LABEL.get(sig.severity, sig.severity)}] "
-        f"{flags.readable(sig.title)}",
-        f"     Why flagged: {sig.rationale}",
-    ]
-    if sig.evidence:
-        excerpt = flags.found_text(as_dict, 400)
-        lines.append(f'     Source text: "{excerpt}"')
-    if sig.source_url:
-        lines.append(f"     Reference:   {sig.source_url}")
-    source = flags.source_label(as_dict) or sig.source
-    lines.append(f"     Basis:       {source} | rule {sig.rule_id}"
-                 f"{' | NEW since last screen' if sig.is_new else ''}")
+    lines = [f"  {index}. [{SEVERITY_LABEL.get(sig.severity, sig.severity)}] "
+             f"{flags.readable(sig.title)}"]
+    why = sig.summary or first_sentence(sig.rationale) or flags.readable(sig.title)
+    lines.append(_field("Why flagged:", " ".join(why.split())))
+
+    details = " ".join((sig.rationale or "").split())
+    parts = _component_numbers(sig, numbers or {})
+    if parts:
+        details += (" See flags " + " and ".join(str(n) for n in parts) + ".")
+    if sig.change:
+        details += f" What changed: {sig.change}"
+    elif sig.is_new:
+        details += " New since the last screen."
+    if details.strip():
+        lines.append(_field("Details:", details.strip()))
+
+    if sig.evidence and not sig.rule_id.startswith(_NOT_QUOTED):
+        lines.append(_field("Source text:", f'"{flags.found_text(as_dict, 400)}"'))
+    if sig.source_url and not (parts and sig.source == "correlation"):
+        lines.append(_field("Reference:", sig.source_url))
+    basis = catalogue.basis_lines(as_dict)
+    if basis:
+        lines.append(_field("Basis:", basis[0]))
+        lines += [FIELD + " " * LABEL_WIDTH + line for line in basis[1:]]
     return "\n".join(lines)
 
 
-def render_text(finding: Finding, run_id: str = "") -> str:
+def _component_numbers(sig: Signal, numbers: dict[str, int]) -> list[int]:
+    """The flags a compound flag is made of, by their numbers in this notice."""
+    if sig.source != "correlation":
+        return []
+    found = [numbers.get(title.strip()) for title in sig.evidence.split(" + ")]
+    return [n for n in found if n] if all(found) else []
+
+
+def _tally(signals: list[Signal]) -> str:
+    counts: dict[str, int] = {}
+    for s in signals:
+        counts[s.severity] = counts.get(s.severity, 0) + 1
+    order = list(SEVERITY_LABEL)
+    return ", ".join(f"{n} {sev}" for sev, n in
+                     sorted(counts.items(), key=lambda x: order.index(x[0])
+                            if x[0] in order else len(order)))
+
+
+def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
+    """The notice. `setting`: which of the site's settings raised it, in words
+    (policy.setting_note), for the line that says why it was sent."""
     officer = finding.top_officer()
     greeting = f"Dear {officer.name}," if officer.name else "Dear Contracting Officer,"
     ent = finding.entity
@@ -118,6 +180,11 @@ def render_text(finding: Finding, run_id: str = "") -> str:
             + (f" (UEI {ent.uei})" if ent.uei else "")
             + ", which holds contract actions on which you are recorded in FPDS-NG as"
               " the responsible or last-acting contracting official.")
+    if ent.sec_note:
+        # Whose filings the SEC evidence comes from, when they are a parent's:
+        # "the company" in a flag below is that company.
+        parts.append("")
+        parts.append(ent.sec_note)
     parts.append("")
 
     # --- affected awards -------------------------------------------------
@@ -150,20 +217,31 @@ def render_text(finding: Finding, run_id: str = "") -> str:
         parts.append(f"WHAT CHANGED SINCE THE LAST SCREEN ({len(new)} new item"
                      f"{'s' if len(new) != 1 else ''})")
         for s in new[:5]:
-            parts.append(f"  - {flags.readable(s.title)} ({flags.source_label(s.to_dict())})"
+            source = flags.source_label(s.to_dict())
+            parts.append(f"  - {flags.readable(s.title)}"
+                         + (f" ({source})" if source else "")
                          + (f": {s.change}" if s.change else ""))
         parts.append("")
 
     # --- findings by category -------------------------------------------
-    parts.append(f"SCREENING RESULTS  (composite score {finding.total_score};"
-                 f" {len(finding.signals)} signal(s))")
+    n = len(finding.signals)
+    parts.append(f"SCREENING RESULTS  ({n} flag{'s' if n != 1 else ''}"
+                 + (f": {_tally(finding.signals)}" if n else "") + ")")
     parts.append("")
+    # Numbered first, so a compound flag can say which flags it is made of.
+    groups = [(category, signals[:5]) for category, signals in finding.by_category().items()]
+    numbers: dict[str, int] = {}
     idx = 0
-    for category, signals in finding.by_category().items():
-        parts.append(f"{CATEGORY_LABEL.get(category, category).upper()}")
-        for sig in signals[:5]:
+    for _, signals in groups:
+        for sig in signals:
             idx += 1
-            parts.append(_signal_block(sig, idx))
+            numbers.setdefault(sig.title, idx)
+    idx = 0
+    for category, signals in groups:
+        parts.append(f"{CATEGORY_LABEL.get(category, category).upper()}")
+        for sig in signals:
+            idx += 1
+            parts.append(_signal_block(sig, idx, numbers))
             parts.append("")
 
     # --- suggested next steps -------------------------------------------
@@ -180,6 +258,11 @@ def render_text(finding: Finding, run_id: str = "") -> str:
         parts.append("SOURCES NOT FULLY CHECKED")
         for label, said in gaps:
             parts.append(f"  - {label}: {said}")
+        parts.append("")
+
+    if setting:
+        parts.append("WHY THIS NOTICE WAS RAISED")
+        parts.append(f"  {setting}")
         parts.append("")
 
     parts.append("LIMITATIONS")
@@ -201,10 +284,7 @@ def _next_steps(finding: Finding) -> list[str]:
 
 
 def render_html(finding: Finding, run_id: str = "") -> str:
-    text = render_text(finding, run_id)
-    return ("<html><body style=\"font-family:-apple-system,Segoe UI,Roboto,sans-serif;"
-            "font-size:14px;line-height:1.5;color:#1a1a1a\"><pre style=\"white-space:"
-            "pre-wrap;font-family:inherit\">" + html.escape(text) + "</pre></body></html>")
+    return notice_html(render_text(finding, run_id))
 
 
 def build_message(finding: Finding, *, sender: str, recipient: str,
@@ -245,11 +325,98 @@ def message_from_notice(notice: dict, *, sender: str,
     return msg
 
 
+_FLAG_LINE = re.compile(r"^(\s*)(\d+\. \[[A-Z]+\] .+)$")
+_LABEL_LINE = re.compile(r"^(\s+)(" + "|".join(re.escape(x) for x in BOLD_LABELS) + r")")
+# A section heading: capitals at the left margin ("AFFECTED CONTRACT ACTIONS"),
+# perhaps with a note in brackets after it.
+_HEADING = re.compile(r"^[A-Z][A-Z0-9 ,/&'-]*[A-Z](?:\s+\(.*\))?$")
+# A link, in text already escaped: it stops at an escaped quote or bracket.
+_URL = re.compile(r"https?://(?:(?!&quot;|&#x27;|&lt;|&gt;)[^\s<>\"'])+")
+
+
+def _linked(escaped: str) -> str:
+    def link(m: re.Match) -> str:
+        url = m.group(0)
+        clean = url.rstrip(".,;)")
+        return f'<a href="{clean}">{clean}</a>{url[len(clean):]}'
+    return _URL.sub(link, escaped)
+
+
+def notice_line_html(line: str) -> str:
+    """One line of a notice as HTML: a flag's heading, its labels and the
+    section headings in bold, links live, everything else as written."""
+    flag = _FLAG_LINE.match(line)
+    if flag:
+        return flag.group(1) + "<strong>" + _linked(html.escape(flag.group(2))) + "</strong>"
+    label = _LABEL_LINE.match(line)
+    if label:
+        rest = line[label.end():]
+        return (label.group(1) + f"<strong>{label.group(2)}</strong>"
+                + _linked(html.escape(rest)))
+    if " " in line and _HEADING.match(line):
+        return f"<strong>{html.escape(line)}</strong>"
+    return _linked(html.escape(line))
+
+
 def notice_html(body: str) -> str:
-    """A notice's text as HTML that keeps its line breaks and nothing else."""
+    """A notice's text as HTML: its line breaks and layout kept, the flag
+    headings and labels in bold, links that open.
+
+    Made from the text, not from the finding: the text is what a reviewer
+    read, edited and approved, and the HTML copy must say the same.
+
+    A flag's labelled lines become a two-column table, label and value, so a
+    value that wraps stays in its column instead of running back to the left
+    edge; a mail program lays out a table where it would not keep spaces in a
+    proportional font. A line a reviewer re-indented is shown as written."""
+    blocks: list[str] = []
+    plain: list[str] = []
+    rows: list[tuple[str, list[str]]] = []
+
+    def flush_plain() -> None:
+        if plain:
+            blocks.append(f'<pre style="{_PRE}">' + "\n".join(plain) + "</pre>")
+            plain.clear()
+
+    def flush_rows() -> None:
+        if rows:
+            blocks.append(_field_table(rows))
+            rows.clear()
+
+    for line in (body or "").split("\n"):
+        field = _FIELD_LINE.match(line)
+        if field:
+            flush_plain()
+            rows.append((field.group(1), [field.group(2)]))
+            continue
+        more = _CONTINUED.match(line)
+        if more and rows:
+            rows[-1][1].append(more.group(1))
+            continue
+        flush_rows()
+        plain.append(notice_line_html(line))
+    flush_rows()
+    flush_plain()
     return ("<html><body style=\"font-family:-apple-system,Segoe UI,Roboto,sans-serif;"
-            "font-size:14px;line-height:1.5;color:#1a1a1a\"><pre style=\"white-space:"
-            "pre-wrap;font-family:inherit\">" + html.escape(body) + "</pre></body></html>")
+            "font-size:14px;line-height:1.5;color:#1a1a1a\">" + "".join(blocks)
+            + "</body></html>")
+
+
+_PRE = "white-space:pre-wrap;font-family:inherit;margin:0"
+_FIELD_LINE = re.compile(r"^ {5}(" + "|".join(re.escape(x) for x in LABELS) + r")\s*(.*)$")
+_CONTINUED = re.compile(r"^ {%d}(\S.*)$" % (len(FIELD) + LABEL_WIDTH))
+
+
+def _field_table(rows: list[tuple[str, list[str]]]) -> str:
+    cells = []
+    for label, values in rows:
+        name = f"<strong>{label}</strong>" if label in BOLD_LABELS else label
+        value = "<br>".join(_linked(html.escape(v)) for v in values)
+        cells.append('<tr><td style="vertical-align:top;padding:0 12px 2px 0;'
+                     f'white-space:nowrap">{name}</td>'
+                     f'<td style="vertical-align:top;padding:0 0 2px 0">{value}</td></tr>')
+    return ('<table role="presentation" style="border-collapse:collapse;margin:0 0 0 2.4em;'
+            'font-size:14px;line-height:1.5">' + "".join(cells) + "</table>")
 
 
 def write_eml(finding: Finding, out_dir: str, *, sender: str, recipient: str,

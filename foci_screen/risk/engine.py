@@ -94,10 +94,21 @@ PERIODIC_FORMS = ("10-K", "10-Q", "20-F", "40-F", "S-1", "S-4", "DEF 14A", "424"
 # bankruptcy. Every investment-grade revolver contains that sentence, and it
 # says nothing about the borrower's condition. Definitional text is describing
 # a contingency the parties are drafting around, not an event that occurred.
+# "Bankruptcy Event means, with respect to any Person, such Person becomes the
+# subject of a voluntary or involuntary bankruptcy or insolvency proceeding, or
+# has had a receiver… or similar Person charged with the reorganization or
+# liquidation of its business appointed for it, or, in the good faith
+# determination of the Administrative Agent…": every syndicated credit
+# agreement defines it, about its lenders, and the quoted window often starts
+# after "means". Seen on the live site in Amentum's credit agreement, raised
+# MEDIUM as "may mean the company is in, or preparing for, insolvency".
 DEFINITIONAL_RX = re.compile(
     r"(?:\bas defined in\b|\bshall mean\b|\bmeans,? with respect to\b|"
     r"\bfor purposes of this\b|\bEvents? of Default\b|\bthe following events\b|"
-    r"\bhereinafter referred\b|\bshall have the meaning\b|\bas such term is\b)", re.I)
+    r"\bhereinafter referred\b|\bshall have the meaning\b|\bas such term is\b|"
+    r"\bwith respect to any Person\b|\b(?:such|any) Person (?:becomes|shall become|"
+    r"has become) the subject of\b|\bsimilar Person charged with\b|"
+    r"\bgood faith determination of the (?:Administrative )?Agent\b)", re.I)
 
 
 # A loan agreement lists what would count as a default — "(d) Borrower makes
@@ -192,6 +203,61 @@ def _evidence_weight(doc: Document, snippet: str,
     if not caveats:
         return 1.0, ""
     return weight, " Weight reduced: this match " + "; and it ".join(caveats) + "."
+
+
+# The one reason a match was weighed down, for the sentence a notice opens a
+# flag with: a reader must see at a glance that "insolvency" was a default a
+# loan provides for, not one that happened. Strongest reason first.
+WEAK_NOTES = (
+    ("standard credit-agreement wording",
+     "It is standard credit-agreement wording that says nothing about this company."),
+    ("is in a loan agreement",
+     "It is in a loan agreement, which names insolvency in its definitions and defaults "
+     "as a matter of course."),
+    ("further assurances", "It is standard loan-paperwork wording."),
+    ("list of what would count as a default",
+     "It is a default the agreement provides for, not one that has happened."),
+    ("definitional or event-of-default",
+     "It is in a definition or a list of defaults, not an account of something that "
+     "happened."),
+    ("phrased conditionally",
+     "It is phrased as a possibility, not as something that happened."),
+    ("periodic report",
+     "It is in an annual or quarterly report, whose risk sections describe "
+     "possibilities as a matter of course."),
+)
+
+
+def _weak_note(caveat: str) -> str:
+    for marker, note in WEAK_NOTES:
+        if marker in caveat:
+            return note
+    return ""
+
+
+def _sentence(*parts: str) -> str:
+    """Sentences joined, empty ones dropped, the first letter a capital."""
+    text = " ".join(p.strip() for p in parts if p and p.strip())
+    return text[:1].upper() + text[1:]
+
+
+_ABBREVIATIONS = {"inc", "ltd", "co", "corp", "no", "l.p", "u.s", "s.a", "n.v", "plc",
+                  "llc", "jr", "sr", "st", "mr", "ms", "dr"}
+
+
+def first_sentence(text: str) -> str:
+    """The first sentence of `text`, not cut short at "Inc." or "U.S."."""
+    text = text or ""
+    for m in re.finditer(r"\.\s+(?=[A-Z])", text):
+        word = re.search(r"([\w.]+)$", text[:m.start()])
+        if word and word.group(1).lower().rstrip(".") in _ABBREVIATIONS:
+            continue
+        return text[:m.start() + 1]
+    return text
+
+
+def _article(phrase: str) -> str:
+    return "an" if phrase[:1].lower() in "aeiou" else "a"
 
 
 def describe(doc: Document) -> str:
@@ -301,12 +367,15 @@ def rule_foci_jurisdiction(doc: Document, ctx: RuleContext) -> list[Signal]:
                 score=score,
                 title=(f"New ownership event at a contractor with a standing {name} "
                        f"connection, in {describe(doc)}"),
+                summary=_sentence(
+                    f"new text in {describe(doc)} describes an ownership or control event "
+                    f"({event_terms}) at a company whose documents already name {name}."),
                 rationale=(
-                    f"New text in this source describes an ownership or control event "
-                    f"({event_terms}). The {name} ({lex.jurisdiction_tier(name)}) "
-                    f"connection is not itself new — it appears in the previously "
-                    f"screened content — but a control event at an entity with that "
-                    f"standing nexus is the combination worth checking."),
+                    f"The {name} connection ({lex.jurisdiction_tier(name)} jurisdiction) "
+                    f"is not itself new: it is in text read at earlier screens. A change "
+                    f"of ownership or control at a company with that standing tie is "
+                    f"what a cleared contractor must report to DCSA (32 CFR 117.8); "
+                    f"confirm who the new owner or controller is."),
                 evidence=events[0][1][:600], source=doc.source,
                 source_url=doc.url or ctx.source_url, jurisdiction=name,
                 is_new=ctx.is_new))
@@ -316,25 +385,37 @@ def rule_foci_jurisdiction(doc: Document, ctx: RuleContext) -> list[Signal]:
         if not events and tier == "conduit":
             continue  # a passing mention of Ireland is not a finding
         quality, caveat = _evidence_weight(doc, snippet)
+        weak = _weak_note(caveat)
         if events:
             event_terms = ", ".join(sorted({t for t, _ in events})[:4])
+            summary = _sentence(f"{describe(doc)} names {name} close to ownership or "
+                                f"investment wording ({event_terms}).",
+                                weak or f"It may describe a {name} investor in, or owner "
+                                        f"of, the company.")
             rationale = (
-                f"{name} ({tier} jurisdiction) appears in the same document as "
-                f"ownership/investment language ({event_terms}). Under 32 CFR Part 117 "
-                f"(NISPOM) a foreign person's ability to direct or decide matters "
-                f"affecting the contractor is reportable FOCI, and a change in "
-                f"ownership must be reported to the CSA.")
+                f"{name} is on the screen's list as a {tier} jurisdiction. Under 32 CFR "
+                f"Part 117 (NISPOM), a foreign interest's power to direct or decide "
+                f"matters affecting a cleared contractor, through owning it or "
+                f"otherwise, is FOCI, and a change of ownership or control must be "
+                f"reported to DCSA. Read the passage to see whether it describes an "
+                f"investor, owner or buyer there, or only a customer, supplier or office.")
             score = _score("FOCI", ctx, mult * quality)
             rule_id = "FOCI-JURIS-01"
             title = f"{name} named beside ownership language in {describe(doc)}"
         else:
-            rationale = (
-                f"{name} ({tier} jurisdiction) is named in this filing without an "
-                f"explicit transaction nearby. Flagged for confirmation of beneficial "
-                f"ownership rather than as a concluded FOCI determination — the "
-                f"mention may be geographic or historical rather than an ownership "
-                f"connection.")
             kind = _mention_kind(snippet, name)
+            what = {"incorporated": f"names a company incorporated in {name}",
+                    "address": f"gives an address in {name}"}.get(kind, f"names {name}")
+            summary = _sentence(
+                f"{describe(doc)} {what}, with no ownership transaction nearby.",
+                weak or {"incorporated": "It is often a subsidiary or affiliate.",
+                         "address": "An address says where an office, plant or supplier "
+                                    "is, not who owns the company."}.get(
+                    kind, "The mention may be geographic or historical."))
+            rationale = (
+                f"{name} is on the screen's list as a {tier} jurisdiction. A mention "
+                f"without a transaction is not evidence of foreign ownership; it is "
+                f"raised so that someone confirms who owns the contractor.")
             if kind == "incorporated":
                 rationale += (f" The text names a company incorporated in {name}, often a "
                               f"subsidiary or affiliate: check whether it is part of the "
@@ -355,7 +436,7 @@ def rule_foci_jurisdiction(doc: Document, ctx: RuleContext) -> list[Signal]:
         rationale += caveat
         signals.append(Signal(
             rule_id=rule_id, category="FOCI", severity=_sev(score), score=score,
-            title=title,
+            title=title, summary=summary,
             rationale=rationale, evidence=snippet[:600], source=doc.source,
             source_url=doc.url or ctx.source_url, jurisdiction=name, is_new=ctx.is_new))
     return signals
@@ -379,8 +460,9 @@ def rule_ip_collateral(doc: Document, ctx: RuleContext) -> list[Signal]:
     # The passage that says most: one naming an IP security agreement if there
     # is one, then the one least hedged, then the earliest — among passages
     # that say something is secured, so "as administrative agent" is never it.
-    _, quality, caveat, snippet = _best_passage(doc, secured, strong, quality_first=False,
-                                                agreement_terms=strong)
+    term, quality, caveat, snippet = _best_passage(doc, secured, strong,
+                                                   quality_first=False,
+                                                   agreement_terms=strong)
     score = _score("IP_COLLATERAL", ctx, mult * quality)
     term_list = ", ".join(sorted(matched_terms)[:5])
     clause_note = ""
@@ -388,11 +470,25 @@ def rule_ip_collateral(doc: Document, ctx: RuleContext) -> list[Signal]:
         clause_note = (" The contractor's awards include " +
                        "; ".join(ctx.ip_clauses[:3]) +
                        ", so Government data/software rights are directly implicated.")
+    weak = _weak_note(caveat)
+    if is_strong:
+        named = term.lower() if term.lower() in strong else sorted(matched_terms & strong)[0]
+        said = (f"refers to {_article(named)} {named.title()}"
+                if named.endswith("agreement") else f"says “{named}”")
+        summary = _sentence(f"the company appears to have pledged its intellectual property "
+                            f"to lenders: {describe(doc)} {said}.", weak)
+    else:
+        summary = _sentence(f"{describe(doc)} uses secured-lending wording ({term_list}) "
+                            f"but names no IP security agreement.",
+                            weak or "Whether the loan is secured by intellectual property "
+                                    "is not established.")
     rationale = (
-        f"Language indicating intellectual property has been pledged as security "
-        f"({term_list}). If the secured party forecloses, patents and technical data "
-        f"underpinning contract performance can transfer to a third party the "
-        f"Government never vetted.{clause_note}")
+        f"If the lenders foreclose, patents and technical data used to perform "
+        f"Government contracts can pass to a party the Government has not vetted, "
+        f"which may be foreign. Pledging IP is common and not prohibited; what matters "
+        f"is that the Government's rights in data, software and inventions delivered "
+        f"under its awards are on record, so that a new owner cannot contest them."
+        f"{clause_note} Words matched: {term_list}.")
     if not is_strong:
         rationale += (" Weak match: financing vocabulary present without an explicit "
                       "IP security agreement — verify before escalating.")
@@ -402,7 +498,7 @@ def rule_ip_collateral(doc: Document, ctx: RuleContext) -> list[Signal]:
         title=(f"IP security agreement found in {describe(doc)}" if is_strong else
                f"Loan-security wording found in {describe(doc)} (no IP security "
                f"agreement named)"),
-        rationale=rationale, evidence=snippet[:600], source=doc.source,
+        summary=summary, rationale=rationale, evidence=snippet[:600], source=doc.source,
         source_url=doc.url or ctx.source_url, is_new=ctx.is_new)]
 
 
@@ -422,25 +518,67 @@ def rule_ip_transfer(doc: Document, ctx: RuleContext) -> list[Signal]:
     # sentence about a licence.
     term, quality, caveat, snippet = _best_passage(doc, hits, distress, quality_first=True)
     in_distress = term.lower() in distress
+    if in_distress and _loan_agreement(doc):
+        quality *= LOAN_AGREEMENT_WEIGHT
+        caveat = ((caveat[:-1] + "; and it") if caveat else " Weight reduced: this match") \
+            + (" is in a loan agreement, which names insolvency in its definitions, "
+               "defaults and benchmark clauses as a matter of course.")
     mult = 1.3 if in_distress else 0.8
     score = _score("IP_TRANSFER", ctx, mult * quality)
-    rationale = (
-        f"Document references movement or encumbrance of intellectual property "
-        f"({', '.join(terms[:5])}). Where the underlying award carries data-rights "
-        f"clauses, the Government's licence should be confirmed to survive the "
-        f"transaction and the contractor's ability to perform re-verified.")
+    weak = _weak_note(caveat)
     if in_distress:
-        rationale += (" Distress vocabulary present — in insolvency, IP is frequently "
-                      "sold free and clear, and Government rights must be asserted "
-                      "in the proceeding to be preserved.")
-    rationale += caveat
+        summary = _sentence(f"{describe(doc)} uses insolvency or distress wording "
+                            f"(“{term.lower()}”).",
+                            weak or "It may mean the company is in, or preparing for, "
+                                    "insolvency.")
+        rationale = (
+            "In insolvency, intellectual property is often sold free and clear, and the "
+            "Government's rights must be asserted in the proceeding to be kept. A "
+            "contractor that files for bankruptcy must tell the contracting officer within "
+            "five days (FAR 52.242-13), and whether it has the money to perform is part "
+            "of its responsibility (FAR 9.104-1).")
+    else:
+        summary = _sentence(f"{describe(doc)} describes a sale, assignment or exclusive "
+                            f"licence of intellectual property (“{term.lower()}”).",
+                            weak)
+        rationale = (
+            "If IP used to perform Government contracts was sold or exclusively licensed, "
+            "confirm that the Government's licence survives the transaction and that the "
+            "contractor can still perform.")
+    rationale += f" Words matched: {', '.join(terms[:5])}." + caveat
     return [Signal(
         rule_id="IPXFER-01", category="IP_TRANSFER", severity=_sev(score), score=score,
         title=(f"Insolvency or distress wording found in {describe(doc)}"
                if in_distress else
                f"IP sale, assignment or exclusive licence found in {describe(doc)}"),
-        rationale=rationale, evidence=snippet[:600], source=doc.source,
+        summary=summary, rationale=rationale, evidence=snippet[:600], source=doc.source,
         source_url=doc.url or ctx.source_url, is_new=ctx.is_new)]
+
+
+# A loan agreement names insolvency dozens of times — the borrower's defaults,
+# the lenders' own ("Bankruptcy Event", "Defaulting Lender"), the interest-rate
+# benchmark's administrator — none of it news about the borrower. Weighing each
+# phrase as it was met did not end: Amentum's credit agreement gave a bail-in
+# clause, then a Bankruptcy Event definition, then a SOFR benchmark clause. So
+# the document itself is weighed: an exhibit that is a loan agreement, unless
+# it is one made in distress (debtor-in-possession financing, a forbearance).
+LOAN_AGREEMENT_RX = re.compile(
+    r"\b(?:credit agreement|loan agreement|loan and security agreement|"
+    r"note purchase agreement|indenture|guarantee and collateral agreement)\b", re.I)
+DISTRESS_AGREEMENT_RX = re.compile(
+    r"\b(?:debtor[- ]in[- ]possession|forbearance agreement|restructuring support "
+    r"agreement|chapter 11 case|plan of reorganization)\b", re.I)
+LOAN_AGREEMENT_WEIGHT = 0.3
+
+
+def _loan_agreement(doc: Document) -> bool:
+    """Whether `doc` is an exhibit that is itself a loan agreement, and not one
+    made in distress."""
+    if not str((doc.meta or {}).get("file_type") or "").upper().startswith("EX-"):
+        return False
+    whole = (doc.meta or {}).get("_context_text") or doc.text or ""
+    return bool(LOAN_AGREEMENT_RX.search(whole[:5000])) \
+        and not DISTRESS_AGREEMENT_RX.search(whole)
 
 
 def _best_passage(doc: Document, hits: list[tuple[str, str, int]], preferred: set[str],
@@ -491,18 +629,24 @@ def rule_uspto_security_interest(doc: Document, ctx: RuleContext) -> list[Signal
         jname = juris[0][0]
         mult *= lex.jurisdiction_multiplier(jname)
     score = _score("IP_COLLATERAL", ctx, mult)
+    summary = _sentence(
+        f"USPTO records a conveyance, “{conveyance.title() or 'Security Interest'}"
+        f"”, to {assignee or 'an undisclosed party'}, covering "
+        f"{(doc.meta or {}).get('patent_count', 'one or more')} of the contractor's patent "
+        f"propert(ies).",
+        f"The secured party has a {jname} address." if jname else
+        "It is a recorded lien on the patents, not an inference from wording.")
     rationale = (
-        f"USPTO assignment records show a recorded conveyance of "
-        f"'{conveyance.title()}' to {assignee or 'an undisclosed party'} covering "
-        f"{(doc.meta or {}).get('patent_count', 'one or more')} propert(ies). This is a "
-        f"recorded encumbrance on the contractor's patent estate, not an inference.")
+        "A recorded security interest lets the secured party take the patents if the "
+        "borrower defaults. Confirm that the Government's licence in inventions made "
+        "under its contracts is on record (DFARS 252.227-7038; FAR 52.227-11).")
     if jname:
         rationale += (f" The secured party has a {jname} nexus, which raises a FOCI "
                       f"question in addition to the IP question.")
     return [Signal(
         rule_id="IPCOL-USPTO-01", category="IP_COLLATERAL", severity=_sev(score),
         score=score, title="Recorded USPTO security interest against patent estate",
-        rationale=rationale, evidence=doc.text[:600], source="uspto",
+        summary=summary, rationale=rationale, evidence=doc.text[:600], source="uspto",
         source_url=doc.url, jurisdiction=jname, is_new=ctx.is_new)]
 
 
@@ -527,10 +671,13 @@ def rule_contract_structural(contract: Contract, ctx: RuleContext) -> list[Signa
         signals.append(Signal(
             rule_id="STRUCT-COUNTRY-01", category="STRUCTURE", severity=_sev(score),
             score=score, title=f"Contractor {label}: {name}",
-            rationale=(f"FPDS/USAspending records the contractor's {label} as {value} "
-                       f"({name}, {lex.jurisdiction_tier(name)} tier) on award "
-                       f"{contract.piid or contract.award_id}. Confirm the entity's "
-                       f"ownership chain and any FOCI mitigation instrument on file."),
+            summary=(f"The award record (FPDS) gives the contractor's {label} as {value} "
+                     f"({name}) on award {contract.piid or contract.award_id}."),
+            rationale=(f"{name} is on the screen's list as a "
+                       f"{lex.jurisdiction_tier(name)} jurisdiction. A contractor "
+                       f"registered or incorporated there may be owned or controlled from "
+                       f"there: confirm its ownership chain in SAM.gov and any FOCI "
+                       f"mitigation on file with DCSA."),
             evidence=f"{field_name}={value} on {contract.piid or contract.award_id}",
             source="fpds", source_url=contract.usaspending_url or contract.source_url,
             jurisdiction=name, is_new=ctx.is_new))
@@ -540,9 +687,12 @@ def rule_contract_structural(contract: Contract, ctx: RuleContext) -> list[Signa
         signals.append(Signal(
             rule_id="STRUCT-FOREIGN-OWNED-01", category="STRUCTURE", severity=_sev(score),
             score=score, title="FPDS flags contractor as foreign owned and located",
-            rationale=("The contractor self-certified in FPDS as foreign owned and "
-                       "located. Verify the FOCI mitigation instrument (SSA, proxy "
-                       "agreement, board resolution) covering this award."),
+            summary=(f"The contractor certified itself as foreign owned and located, as "
+                     f"the award record (FPDS) shows on {contract.piid or contract.award_id}."),
+            rationale=("A cleared contractor under foreign ownership, control or influence "
+                       "needs measures approved by DCSA to mitigate it (32 CFR 117.11). "
+                       "Verify the instrument on file (a special security agreement, proxy "
+                       "agreement or board resolution) and that it covers this award."),
             evidence=f"isForeignOwnedAndLocated=true on {contract.piid or contract.award_id}",
             source="fpds", source_url=contract.usaspending_url, is_new=ctx.is_new))
 
@@ -555,9 +705,12 @@ def rule_contract_structural(contract: Contract, ctx: RuleContext) -> list[Signa
         signals.append(Signal(
             rule_id="STRUCT-FOREIGN-GOV-01", category="STRUCTURE", severity=_sev(score),
             score=score, title="Awardee is registered as a foreign government",
-            rationale=("The awardee's SAM registration, as FPDS records it, identifies "
-                       "it as a foreign government. Confirm the basis for the award "
-                       "(for example a Foreign Military Sales case) and that it was "
+            summary=(f"The award record (FPDS) shows the awardee of "
+                     f"{contract.piid or contract.award_id} is a foreign government."),
+            rationale=("Some such awards are proper, for example under a Foreign Military "
+                       "Sales case. Offerors on certain DoD contracts must disclose "
+                       "ownership or control by a foreign government (DFARS "
+                       "252.209-7002); confirm the basis for the award and that it was "
                        "made knowingly to a foreign government."),
             evidence=f"isForeignGovernment=true on {contract.piid or contract.award_id}",
             source="fpds", source_url=contract.usaspending_url, is_new=ctx.is_new))
@@ -568,9 +721,12 @@ def rule_contract_structural(contract: Contract, ctx: RuleContext) -> list[Signa
         signals.append(Signal(
             rule_id="STRUCT-FOREIGN-FUNDING-01", category="STRUCTURE", severity=_sev(score),
             score=score, title="Award is paid for with foreign funds",
-            rationale=(f"FPDS records this award's foreign funding as '{funds}'. "
-                       f"Confirm whether foreign funds support performance and whether "
-                       f"that was disclosed."),
+            summary=(f"The award record (FPDS) shows award "
+                     f"{contract.piid or contract.award_id} is paid for with foreign "
+                     f"funds ({funds})."),
+            rationale=("Foreign Military Sales money is normal on some awards (DFARS "
+                       "subpart 225.73). Confirm whose funds they are, that they are as "
+                       "recorded, and whether that was disclosed."),
             evidence=f"Foreign funding: {funds} on {contract.piid or contract.award_id}",
             source="fpds", source_url=contract.usaspending_url, is_new=ctx.is_new))
     return signals
@@ -647,8 +803,10 @@ def rule_sanctions_hit(doc: Document, ctx: RuleContext) -> list[Signal]:
     who = ("The contractor" if whose == "contractor" else
            "The contractor's parent" if whose == "parent" else
            f"A 5% holder of the contractor ({meta.get('screened_name', '')})")
-    rationale = (f"{who} {how} {entry}, on the {listed}. "
-                 + (LIST_MEANING.get(listed, "") + " " if LIST_MEANING.get(listed) else "")
+    summary = _sentence(f"{who} {how} {entry}, on the {listed}.",
+                        "This is a name match only, not yet confirmed against the entry's "
+                        "identifiers.")
+    rationale = ((LIST_MEANING.get(listed, "") + " " if LIST_MEANING.get(listed) else "")
                  + "This is a name match only: confirm it against the entry's addresses "
                    "and identifiers before acting on it.")
     if kind == "abroad":
@@ -660,7 +818,7 @@ def rule_sanctions_hit(doc: Document, ctx: RuleContext) -> list[Signal]:
     return [Signal(
         rule_id=rule_id, category="SANCTIONS", severity=severity, score=score,
         title=f"Name on the {listed}: {entry}",
-        rationale=rationale, evidence=doc.text[:900], source=doc.source,
+        summary=summary, rationale=rationale, evidence=doc.text[:900], source=doc.source,
         source_url=doc.url, is_new=ctx.is_new)]
 
 
@@ -691,24 +849,27 @@ def rule_sam_exclusion(doc: Document, ctx: RuleContext) -> list[Signal]:
     if whose == "parent":
         rule_id, mult = "EXCL-SAM-PARENT-01", 1.2
         title = "Contractor's parent is excluded from federal awards (SAM.gov)"
-        rationale = (f"The contractor's parent, matched by UEI, carries {what}. An "
-                     f"exclusion does not automatically extend to affiliates, but the "
+        summary = (f"The contractor's parent, matched by UEI, is excluded from federal "
+                   f"awards in SAM.gov: {what}.")
+        rationale = (f"An exclusion does not automatically extend to affiliates, but the "
                      f"excluding agency may have named them. {rules}")
     elif basis in ("uei", "cage"):
         rule_id, mult = "EXCL-SAM-01", 2.0
         title = "Contractor is excluded from federal awards (SAM.gov)"
-        rationale = (f"SAM.gov's exclusion list matches this contractor by "
-                     f"{basis.upper()}: {what}. {rules}")
+        summary = (f"SAM.gov lists the contractor as excluded from federal awards, matched "
+                   f"by {basis.upper()}: {what}.")
+        rationale = rules
     else:
         rule_id, mult = "EXCL-SAM-NAME-01", 0.6
         title = "Possible SAM.gov exclusion — name match only"
-        rationale = (f"An excluded {meta.get('classification', 'party').lower()} has "
-                     f"the contractor's name, but no UEI or CAGE ties the record to it: "
-                     f"{what}. Confirm the identifiers before relying on it. {rules}")
+        summary = _sentence(f"an excluded {meta.get('classification', 'party').lower()} in "
+                            f"SAM.gov has the contractor's name: {what}.",
+                            "No UEI or CAGE ties the record to this contractor.")
+        rationale = f"Confirm the identifiers before relying on it. {rules}"
     score = _score("SANCTIONS", ctx, mult)
     return [Signal(
         rule_id=rule_id, category="SANCTIONS", severity=_sev(score), score=score,
-        title=title, rationale=rationale, evidence=doc.text[:1500],
+        title=title, summary=summary, rationale=rationale, evidence=doc.text[:1500],
         source="sam_exclusions", source_url=doc.url, is_new=ctx.is_new)]
 
 
@@ -728,18 +889,22 @@ def rule_adviser_foreign_domicile(doc: Document, ctx: RuleContext) -> list[Signa
     score = _score("FOCI", ctx, mult * 0.8)
     investor = meta.get("investor", "")
     stake = ("" if meta.get("percent") is None
-             else f", holding {meta['percent']:g}% of the class")
-    held = (f"'{investor}'{stake} according to {meta.get('filing') or 'its ownership filing'}, "
-            if investor else "")
+             else f", which holds {meta['percent']:g}% of the class,")
+    summary = _sentence(f"{investor or 'a holder of the contractor'}{stake} is registered "
+                        f"with the SEC as an investment adviser "
+                        f"({meta.get('firm_name') or 'name not given'}) whose office is in "
+                        f"{country}.")
     return [Signal(
         rule_id="FOCI-IAPD-01", category="FOCI", severity=_sev(score), score=score,
         title=f"Investment adviser holding the contractor is domiciled in {name}",
-        rationale=(f"A beneficial owner of the contractor, {held}is registered with "
-                   f"the SEC as '{meta.get('firm_name', '')}' "
-                   f"(SEC# {meta.get('sec_number') or 'n/a'}), and IAPD gives its office as "
-                   f"{country}. Where an adviser in a {lex.jurisdiction_tier(name)} "
-                   f"jurisdiction holds or manages an interest in the contractor, the "
-                   f"beneficial ownership behind that interest should be identified."
+        summary=summary,
+        rationale=(f"Where an adviser in a {lex.jurisdiction_tier(name)} jurisdiction "
+                   f"holds or manages an interest in the contractor, the beneficial "
+                   f"ownership behind that interest should be identified: foreign "
+                   f"ownership is one of the factors DCSA weighs in deciding whether a "
+                   f"cleared contractor is under FOCI (32 CFR 117.11). The holding was "
+                   f"reported in {meta.get('filing') or 'its ownership filing'}; IAPD lists "
+                   f"the adviser as SEC# {meta.get('sec_number') or 'n/a'}."
                    + (" IAPD also records regulatory disclosures against this adviser."
                       if meta.get("has_disclosures") else "")),
         evidence=doc.text[:600], source="iapd", source_url=doc.url,
@@ -771,21 +936,33 @@ def rule_ownership_foreign_holder(doc: Document, ctx: RuleContext) -> list[Signa
     mult = lex.jurisdiction_multiplier(name) * (1.0 if active else 0.6)
     score = _score("FOCI", ctx, mult)
     stake = ("an undisclosed share" if meta.get("percent") is None
-             else f"{meta['percent']:g}% of the class")
+             else f"{meta['percent']:g}%")
+    tier = lex.jurisdiction_tier(name)
+    summary = _sentence(
+        f"{meta.get('holder') or 'A holder'}, organised in {name}, reports owning {stake} "
+        f"of a class of shares in {meta.get('company') or 'the company'} "
+        f"({form.replace('SCHEDULE', 'Schedule')} filed "
+        f"{doc.published or 'on an undisclosed date'}).",
+        "A Schedule 13D means it has not ruled out seeking to influence control."
+        if active else "Its Schedule 13G certifies a passive investment.")
     return [Signal(
         rule_id="FOCI-OWNER-01", category="FOCI", severity=_sev(score), score=score,
         title=f"Beneficial owner of the contractor organised in {name}",
-        rationale=(f"{meta.get('holder', 'A holder')} reports {stake} in {form} "
-                   f"filed {doc.published or 'on an undisclosed date'}, and gives its "
-                   f"place of organisation as {name} ({lex.jurisdiction_tier(name)} "
-                   f"jurisdiction). "
-                   + ("A Schedule 13D is filed by a holder that has not ruled out "
-                      "influencing control, which under 32 CFR Part 117 (NISPOM) is "
-                      "the foreign ability to direct or decide that FOCI concerns."
+        summary=summary,
+        rationale=(f"{name} is on the screen's list as a {tier} jurisdiction"
+                   + (", where who stands behind a company is often not public"
+                      if tier == "haven" else "") + ". "
+                   + ("Under 32 CFR Part 117 (NISPOM), a foreign ability to direct or "
+                      "decide matters affecting a cleared contractor, including through "
+                      "its shares, is FOCI; a cleared contractor reports to DCSA any "
+                      "discussions that may lead to foreign control, with a copy of any "
+                      "Schedule 13D it received (32 CFR 117.8)."
                       if active else
-                      "A Schedule 13G certifies a passive holding, so this is a "
-                      "question about who stands behind the holder rather than a "
-                      "claim of control.")),
+                      "A passive holding is the weakest kind of foreign ownership, but "
+                      "foreign ownership is one of the factors DCSA weighs (32 CFR "
+                      "117.11), and a cleared contractor updates its SF 328 when what it "
+                      "reported about foreign interests changes materially (32 CFR "
+                      "117.8). The question is who stands behind the holder.")),
         evidence=doc.text[:600], source="sec_edgar", source_url=doc.url,
         jurisdiction=name, is_new=ctx.is_new)]
 
@@ -823,6 +1000,18 @@ EIGHT_K_ITEMS = {
 }
 
 
+# What each item says happened, in a sentence, for the top of a notice.
+EIGHT_K_MEANING = {
+    "5.01": "Control of the company has changed.",
+    "1.03": "The company has entered bankruptcy or receivership.",
+    "2.01": "The company has completed buying or selling significant assets.",
+    "2.03": "The company has taken on a significant new debt.",
+    "2.04": "An event has accelerated or increased a debt the company owes.",
+    "3.02": "The company sold shares outside a registered offering.",
+    "1.01": "The company signed a significant agreement; the 8-K says what it is.",
+}
+
+
 def rule_edgar_8k_items(doc: Document, ctx: RuleContext) -> list[Signal]:
     """Score 8-K item codes as structured facts rather than prose.
 
@@ -845,9 +1034,10 @@ def rule_edgar_8k_items(doc: Document, ctx: RuleContext) -> list[Signal]:
         signals.append(Signal(
             rule_id=f"EDGAR-8K-{code}", category=category, severity=_sev(score),
             score=score, title=f"8-K Item {code}: {label}",
-            rationale=(f"{company} filed an 8-K reporting Item {code} "
-                       f"({label}) on {doc.published or 'an undisclosed date'}. "
-                       f"{explanation}"),
+            summary=_sentence(f"{company} reported Item {code} ({label}) in an 8-K filed "
+                              f"{doc.published or 'on an undisclosed date'}.",
+                              EIGHT_K_MEANING.get(str(code).strip(), "")),
+            rationale=explanation,
             evidence=f"SEC Form 8-K, Item {code} — {label}",
             source="sec_edgar", source_url=doc.url, is_new=ctx.is_new))
     return signals
@@ -875,6 +1065,8 @@ def rule_release_disclosure(doc: Document, ctx: RuleContext) -> list[Signal]:
     return [Signal(
         rule_id=rule_id, category="DISCLOSURE", severity="info", score=0.0,
         title=f"New {label} disclosure: {headline[:120]}",
+        summary=(f"{ctx.entity.name} published a new {label} release"
+                 f"{' on ' + doc.published if doc.published else ''}: {headline[:200]}."),
         rationale=(f"{ctx.entity.name} published a {label} release"
                    f"{' on ' + doc.published if doc.published else ''} that was not "
                    f"present at the previous screen. Recorded so it can raise a "
@@ -1007,13 +1199,15 @@ def evaluate_contract_changes(changes: list[dict], entity: Entity,
             out.append(Signal(
                 rule_id="CHANGE-NOVATION-01", category="STRUCTURE", severity=_sev(score),
                 score=score, title="Award now recorded against a different contractor",
+                summary=_sentence(f"award {piid} was recorded against {old} and now reads "
+                                  f"{new}.",
+                                  "The award appears to have passed to a different company."),
                 rationale=(
-                    f"Award {piid} was previously recorded against {old} and now "
-                    f"reads {new}. A transfer of an award between entities is a "
-                    f"novation, and the agreement behind it is where a change of "
-                    f"ownership would be documented. Confirm the novation package "
-                    f"(SF 30, successor-in-interest agreement) and whether a FOCI "
-                    f"review accompanied it."),
+                    "A contract passes to another company only through a novation "
+                    "agreement (FAR 42.1204), and that agreement is where a change of "
+                    "ownership would be documented. Confirm the novation package "
+                    "(SF 30, successor-in-interest agreement) and whether a FOCI "
+                    "review accompanied it."),
                 evidence=f"{field}: {old} -> {new} on {piid}",
                 source="usaspending/fpds", source_url=url, is_new=True))
 
@@ -1030,13 +1224,13 @@ def evaluate_contract_changes(changes: list[dict], entity: Entity,
                 rule_id="CHANGE-COUNTRY-01", category="STRUCTURE", severity=_sev(score),
                 score=score,
                 title=f"Contractor {where} changed: {old} → {new}",
+                summary=(f"The contractor's {where} on award {piid} changed from {old} to "
+                         f"{new}{f' ({name}{tier})' if name else ''}."),
                 rationale=(
-                    f"The {where} recorded for this contractor on award {piid} "
-                    f"moved from {old} to {new}"
-                    f"{f' ({name}{tier})' if name else ''}. A registered seat moving "
-                    f"is the most direct structural indicator available in the "
-                    f"contract record. Confirm the ownership chain and whether the "
-                    f"change was reported to the cognisant security office."),
+                    "A registered seat moving is the most direct structural indicator "
+                    "available in the contract record. Confirm the ownership chain and "
+                    "whether the change was reported to the cognisant security office "
+                    "(32 CFR 117.8)."),
                 evidence=f"{field}: {old} -> {new} on {piid}",
                 source="usaspending/fpds", source_url=url,
                 jurisdiction=name, is_new=True))
@@ -1047,12 +1241,12 @@ def evaluate_contract_changes(changes: list[dict], entity: Entity,
                 rule_id="CHANGE-FOREIGN-OWNED-01", category="STRUCTURE",
                 severity=_sev(score), score=score,
                 title="Contractor newly self-certifies as foreign owned and located",
+                summary=(f"On award {piid}, the contractor now certifies that it is foreign "
+                         f"owned and located; at the last screen it did not."),
                 rationale=(
-                    f"On award {piid} the FPDS foreign-owned-and-located flag was "
-                    f"previously absent and now reads true. The certification is the "
-                    f"contractor's own; it changing is a statement that something "
-                    f"about the ownership did. Verify the mitigation instrument on "
-                    f"file covers the award in its current form."),
+                    "The certification is the contractor's own, so its changing says "
+                    "something about the ownership did. Verify the FOCI mitigation on "
+                    "file (32 CFR 117.11) covers the award in its current form."),
                 evidence=f"foreign_owned: {old or '0'} -> 1 on {piid}",
                 source="fpds", source_url=url, is_new=True))
 
@@ -1075,7 +1269,7 @@ def correlate(signals: list[Signal], contracts: list[Contract]) -> list[Signal]:
     MIN_RANK = SEVERITY_ORDER.index("medium")
     foci = [s for s in signals
             if s.category in ("FOCI", "STRUCTURE") and s.jurisdiction
-            and s.rule_id != "FOCI-MENTION-01"
+            and s.rule_id != "FOCI-MENTION-01" and not _passive_holding(s)
             and s.severity_rank() >= MIN_RANK]
     ip = [s for s in signals
           if s.category in ("IP_COLLATERAL", "IP_TRANSFER")
@@ -1089,22 +1283,60 @@ def correlate(signals: list[Signal], contracts: list[Contract]) -> list[Signal]:
         ip_clauses.extend(x for x in c.ip_clause_hits if x not in ip_clauses)
     score = round((worst.score + worst_ip.score) * 0.9, 2)
     rationale = (
-        f"Two independent signal families overlap on this contractor: a "
-        f"{worst.jurisdiction} nexus ({worst.rule_id}) and an intellectual-property "
-        f"encumbrance or transfer ({worst_ip.rule_id}). Separately each warrants a "
-        f"question; together they describe a path by which technology developed "
-        f"under Government contract could come under foreign control without a "
-        f"novation or FOCI action ever reaching the contracting officer.")
+        f"Each finding is a question on its own. Together they describe a way "
+        f"technology developed under Government contracts could come under foreign "
+        f"control (through a foreclosure, a sale or a change of control) without a "
+        f"novation or FOCI review ever reaching the contracting officer.")
     if ip_clauses:
         rationale += (f" Affected awards cite {'; '.join(ip_clauses[:3])}.")
+    # What the two findings are, a sentence each: the first sentence of each
+    # one's own summary says what was found.
+    summary = " ".join(first_sentence(s.summary) if s.summary else s.title.rstrip(".") + "."
+                       for s in (worst, worst_ip))
+    ip_kind = ("IP pledged to lenders" if worst_ip.category == "IP_COLLATERAL"
+               else "an IP transfer or distress")
     return [Signal(
         rule_id="COMPOUND-01", category="FOCI", severity=_sev(score),
-        score=score, title="Compound risk: foreign nexus overlapping IP encumbrance",
-        rationale=rationale,
+        score=score, title=f"Compound risk: a {worst.jurisdiction} connection and {ip_kind}",
+        summary=summary, rationale=rationale,
         evidence=f"{worst.title} + {worst_ip.title}",
         source="correlation", source_url=worst.source_url,
         jurisdiction=worst.jurisdiction,
         is_new=worst.is_new or worst_ip.is_new)]
+
+
+def _passive_holding(signal: Signal) -> bool:
+    """A holder's Schedule 13G: it certifies the holding is passive, with no
+    aim of control. Raised on its own, but not one half of "a path to foreign
+    control" — seen on the live site as Invesco Ltd. (organised in Bermuda,
+    run from Atlanta) holding 10% of Amentum, which with Amentum's ordinary
+    secured credit facility made a HIGH notice."""
+    return signal.rule_id == "FOCI-OWNER-01" and "13G" in signal.evidence
+
+
+def as_baseline(signals: list[Signal]) -> list[Signal]:
+    """A contractor's first screen: nothing in it is news, so nothing is
+    marked or scored as new — except evidence strong enough to be CRITICAL
+    regardless.
+
+    The rules have already scored "new" evidence up (NEW_EVIDENCE_MULTIPLIER);
+    this takes that back as well. Clearing the flag alone left a first screen
+    rated as if every document in it were news: Amentum's first screen came
+    out HIGH, where a second, reading the same documents, would have said
+    MEDIUM."""
+    for s in signals:
+        if s.severity == "critical":
+            continue
+        if s.is_new:
+            score = round(s.score / NEW_EVIDENCE_MULTIPLIER, 2)
+            # A severity the rule set by kind (a sanctions match) stays; one
+            # read off the score follows it.
+            if s.severity == band(s.score):
+                s.severity = band(score)
+            s.score = score
+        s.is_new = False
+        s.change = ""
+    return signals
 
 
 def dedupe(signals: list[Signal]) -> list[Signal]:

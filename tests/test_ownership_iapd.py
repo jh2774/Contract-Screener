@@ -270,7 +270,10 @@ class TestOwnershipRules(unittest.TestCase):
         signals = self.fired(ownership_doc("E9"))
         self.assertEqual([s.rule_id for s in signals], ["FOCI-OWNER-01"])
         self.assertEqual(signals[0].jurisdiction, "Cayman Islands")
-        self.assertIn("12.5%", signals[0].rationale)
+        # What was found is the summary; the rationale says what lies beyond it.
+        self.assertIn("Harbour Peak Holdings Ltd, organised in Cayman Islands, reports "
+                      "owning 12.5%", signals[0].summary)
+        self.assertIn("32 CFR 117.8", signals[0].rationale)
 
     def test_a_13d_scores_above_a_passive_13g(self):
         active = self.fired(ownership_doc("F4", form="SCHEDULE 13D"))[0]
@@ -301,8 +304,9 @@ class TestOwnershipRules(unittest.TestCase):
                   "filing": "SCHEDULE 13D filed 2026-06-01"})
         signals = self.fired(doc)
         self.assertEqual([s.rule_id for s in signals], ["FOCI-IAPD-01"])
-        self.assertIn("Harbour Peak Holdings Ltd", signals[0].rationale)
-        self.assertIn("12.5%", signals[0].rationale)
+        self.assertIn("Harbour Peak Holdings Ltd, which holds 12.5% of the class,",
+                      signals[0].summary)
+        self.assertIn("SCHEDULE 13D filed 2026-06-01", signals[0].rationale)
 
 
 class TestGather(unittest.TestCase):

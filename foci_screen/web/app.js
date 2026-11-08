@@ -29,6 +29,43 @@ const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// A notice's text as the email shows it (notify/render.py notice_html): the
+// flag headings, the labels under them and the section headings in bold, the
+// links live. Made from the text, so a reviewer's edits keep the layout.
+const NOTICE_LABELS = ["Why flagged:", "Details:", "Reference:", "Basis:"];
+const noticeLink = (escaped) =>
+  escaped.replace(/https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<>"'])+/g, (url) => {
+    const clean = url.replace(/[.,;)]+$/, "");
+    return `<a href="${clean}" target="_blank" rel="noopener">${clean}</a>`
+      + url.slice(clean.length);
+  });
+const NOTICE_FIELDS = ["Why flagged:", "Details:", "Source text:", "Reference:", "Basis:"];
+// Each line its own block, indented as written, and a line that wraps hangs
+// under its own column: a value under its label, a flag's title after its
+// number. In the page's monospace font a character is 1ch, so the spaces in
+// the text and the indent agree.
+function noticeBodyHtml(text) {
+  return String(text ?? "").split("\n").map((raw) => {
+    const lead = raw.length - raw.trimStart().length;
+    const line = raw.trimStart();
+    const block = (html, hang = 0) =>
+      `<div style="padding-left:${lead + hang}ch;text-indent:-${hang}ch">${html || " "}</div>`;
+    const flag = line.match(/^(\d+\. )(\[[A-Z]+\] .+)$/);
+    if (flag) return block(`<strong>${esc(flag[1])}${noticeLink(esc(flag[2]))}</strong>`,
+                           flag[1].length);
+    const field = NOTICE_FIELDS.find((f) => line.startsWith(f));
+    if (field && lead === 5) {
+      const rest = line.slice(field.length).trimStart();
+      const name = NOTICE_LABELS.includes(field) ? `<strong>${esc(field)}</strong>` : esc(field);
+      return block(name + " ".repeat(Math.max(1, 13 - field.length)) + noticeLink(esc(rest)), 13);
+    }
+    if (raw.includes(" ") && /^[A-Z][A-Z0-9 ,/&'-]*[A-Z](?:\s+\(.*\))?$/.test(raw)) {
+      return block(`<strong>${esc(line)}</strong>`);
+    }
+    return block(noticeLink(esc(line)), /^[-*•] /.test(line) ? 2 : 0);
+  }).join("");
+}
+
 const money = (n) => {
   const v = Number(n) || 0;
   if (v >= 1e9) return "$" + (v / 1e9).toFixed(2) + "B";
@@ -959,6 +996,7 @@ function signalList(signals, opts = {}) {
       return `<div class="signal s-${esc(s.severity)}">
         <div class="title">${sevTag(s.severity)} ${esc(s.title)}
           ${s.is_new ? '<span class="pill warn">new</span>' : ""}</div>
+        ${s.summary ? `<div class="summary">${esc(s.summary)}</div>` : ""}
         <div class="why">${esc(s.rationale)}</div>
         ${s.evidence ? `<div class="evidence">${esc(s.evidence)}</div>` : ""}
         ${s.change ? `<div class="why"><strong>What changed:</strong> ${esc(s.change)}</div>`
@@ -2557,9 +2595,13 @@ async function viewRules() {
       const pct = r.precision === null ? null : Math.round(r.precision * 100);
       const colour = pct === null ? "var(--info)"
         : pct >= 80 ? "var(--low)" : pct >= 50 ? "var(--medium)" : "var(--critical)";
+      const regs = (r.regulations || []).map((g) =>
+        `<a href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.cite)}</a>`).join(", ");
       return `<tr data-rule="${esc(r.rule_id)}" ${r.enabled ? "" : 'class="rule-off"'}>
-        <td class="mono">${esc(r.rule_id)}
-          ${r.overridden ? '<span class="pill">tuned</span>' : ""}</td>
+        <td><span class="mono">${esc(r.rule_id)}</span>
+          ${r.overridden ? '<span class="pill">tuned</span>' : ""}
+          ${r.fires ? `<div class="muted" style="font-size:12px;max-width:340px">Fires when
+            ${esc(r.fires)}.${regs ? ` Bears on ${regs}.` : ""}</div>` : ""}</td>
         <td>${esc(CATEGORY_LABEL[r.category] || r.category || "—")}</td>
         <td class="num">${esc(num(r.true_positive))}</td>
         <td class="num">${esc(num(r.false_positive))}</td>
@@ -2969,7 +3011,7 @@ async function viewNotices() {
       </div>
       <details style="margin-top:10px">
         <summary class="muted" style="cursor:pointer">Read the notice</summary>
-        <div class="notice-body">${esc(n.body_text)}</div>
+        <div class="notice-body">${noticeBodyHtml(n.body_text)}</div>
       </details>
       ${n.edits ? `<details style="margin-top:6px">
         <summary class="muted" style="cursor:pointer">
