@@ -7,6 +7,8 @@ raised as IP pledged or in distress.
 """
 from __future__ import annotations
 
+import pytest
+
 from foci_screen import policy
 from foci_screen.models import (
     Contract,
@@ -259,3 +261,54 @@ def test_an_agreement_dated_in_may_is_not_hedged():
     assert "conditionally" not in s.rationale
     [s] = by_rule("The Company may enter into a Patent Security Agreement.", "IPCOL-01")
     assert "conditionally" in s.rationale
+
+
+# ------------------------------------------------------- U.S. places and next steps
+
+@pytest.mark.parametrize("text", [
+    "Our engineers support NSWC Panama City Division in Panama City, Florida.",
+    "The company's research office is in Moscow, Idaho, near the university.",
+    "Fabrication takes place in Malta, NY.",
+    "Headquartered in Dublin, Ohio.",
+    "A field office in Nassau County serves the Navy.",
+    "Operations in American Samoa and Guam.",
+    "The plant is in Lake Zurich, Illinois.",
+])
+def test_a_us_place_is_not_the_foreign_jurisdiction_it_shares_a_name_with(text):
+    from foci_screen.risk import lexicon
+    assert lexicon.find_jurisdictions(text) == []
+
+
+@pytest.mark.parametrize("text,country", [
+    ("A subsidiary in Moscow, Russia, was sold.", "Russia"),
+    ("The fund is registered in Panama.", "Panama"),
+    ("Offices in Valletta, Malta.", "Malta"),
+    ("Its Irish holding company is in Dublin.", "Ireland"),
+    ("A trust in Nassau holds the shares.", "Bahamas"),
+])
+def test_the_foreign_places_themselves_still_count(text, country):
+    from foci_screen.risk import lexicon
+    assert country in [name for name, _ in lexicon.find_jurisdictions(text)]
+
+
+def test_what_to_check_fits_the_finding():
+    excluded = flags.next_steps({"SANCTIONS"}, {"EXCL-SAM-01"}, brief=True)
+    assert excluded[0].startswith("Read the SAM.gov exclusion record")
+    assert not any("name similarity" in s for s in excluded), "an ID match is no name match"
+    listed = flags.next_steps({"SANCTIONS", "FOCI"}, {"SANCTION-02", "FOCI-JURIS-01"},
+                              brief=True)
+    assert listed[0].startswith("Adjudicate the sanctions name match")
+    assert listed[1].startswith("Confirm the contractor's current ownership chain")
+    assert len(flags.next_steps({"FOCI", "IP_COLLATERAL"}, set())) == 6
+
+
+def test_the_email_says_what_to_check_and_what_ratings_mean():
+    finding = {"signals": [{"rule_id": "IPCOL-01", "category": "IP_COLLATERAL",
+                            "severity": "high", "score": 20, "title": "IP security "
+                            "agreement found in a Form 8-K filed 2026-10-02",
+                            "evidence": "e"}]}
+    item = {**flags.notice_parts({"entity_name": "ACME LLC"}, finding, {}, ""),
+            "severity": "high"}
+    text = flags.text_body("Watch", [item], "footer")
+    assert "     What to check:\n       • Confirm that Government data" in text
+    assert "Ratings: CRITICAL and HIGH" in text

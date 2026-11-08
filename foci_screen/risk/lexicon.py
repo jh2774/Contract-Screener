@@ -15,6 +15,22 @@ from __future__ import annotations
 
 import re
 
+# A place in the United States with a foreign jurisdiction's name is not that
+# jurisdiction: "Panama City, Florida" is home to a Navy warfare centre,
+# "Moscow, Idaho" to a university, "Malta, New York" to a chip fab. A pattern
+# that ends in `_US_STATE_AFTER` refuses a match followed by a state.
+_STATES = (
+    r"al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|"
+    r"ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|"
+    r"alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|"
+    r"florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|"
+    r"maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|"
+    r"nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|"
+    r"north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|"
+    r"south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|"
+    r"wisconsin|wyoming|n\.y\.|d\.c\.")
+_US_STATE_AFTER = r"(?!,?\s+(?:" + _STATES + r")\b)"
+
 JURISDICTIONS: dict[str, dict] = {
     # --- covered nations -------------------------------------------------
     "China": {"tier": "covered", "mult": 3.0, "patterns": [
@@ -26,7 +42,7 @@ JURISDICTIONS: dict[str, dict] = {
         r"\bhong ?kong\b", r"\bHKSAR\b", r"\bH\.?K\.?\s*(?:limited|ltd)\b"]},
     "Macau": {"tier": "covered", "mult": 2.8, "patterns": [r"\bmacau\b", r"\bmacao\b"]},
     "Russia": {"tier": "covered", "mult": 3.0, "patterns": [
-        r"\brussia\b", r"\brussian federation\b", r"\bmoscow\b", r"\bOOO\b",
+        r"\brussia\b", r"\brussian federation\b", r"\bmoscow\b" + _US_STATE_AFTER, r"\bOOO\b",
         r"\bPJSC\b", r"\bsberbank\b"]},
     "Iran": {"tier": "covered", "mult": 3.0, "patterns": [r"\biran\b", r"\biranian\b", r"\btehran\b"]},
     "North Korea": {"tier": "covered", "mult": 3.0, "patterns": [
@@ -35,8 +51,10 @@ JURISDICTIONS: dict[str, dict] = {
     # --- adjacent / sanctioned ------------------------------------------
     "Belarus": {"tier": "adjacent", "mult": 2.4, "patterns": [r"\bbelarus\b", r"\bminsk\b"]},
     "Venezuela": {"tier": "adjacent", "mult": 2.2, "patterns": [r"\bvenezuela\b", r"\bcaracas\b"]},
-    "Cuba": {"tier": "adjacent", "mult": 2.2, "patterns": [r"\bcuba\b", r"\bhavana\b"]},
-    "Syria": {"tier": "adjacent", "mult": 2.2, "patterns": [r"\bsyria\b", r"\bdamascus\b"]},
+    "Cuba": {"tier": "adjacent", "mult": 2.2, "patterns": [
+        r"\bcuba\b" + _US_STATE_AFTER, r"\bhavana\b" + _US_STATE_AFTER]},
+    "Syria": {"tier": "adjacent", "mult": 2.2, "patterns": [
+        r"\bsyria\b", r"\bdamascus\b" + _US_STATE_AFTER]},
 
     # --- opaque / secrecy jurisdictions ----------------------------------
     "British Virgin Islands": {"tier": "haven", "mult": 2.2, "patterns": [
@@ -46,21 +64,27 @@ JURISDICTIONS: dict[str, dict] = {
     "Bermuda": {"tier": "haven", "mult": 1.9, "patterns": [r"\bbermuda\b", r"\bhamilton, bermuda\b"]},
     "Seychelles": {"tier": "haven", "mult": 2.2, "patterns": [r"\bseychelles\b", r"\bvictoria, mahe\b"]},
     "Marshall Islands": {"tier": "haven", "mult": 2.1, "patterns": [r"marshall islands", r"\bmajuro\b"]},
-    "Panama": {"tier": "haven", "mult": 2.0, "patterns": [r"\bpanama\b", r"panama city, panama"]},
+    # "Panama City" alone is taken for Florida's (NSWC Panama City); the capital
+    # counts when the country is named after it.
+    "Panama": {"tier": "haven", "mult": 2.0, "patterns": [
+        r"\bpanama\b(?!\s+city\b)" + _US_STATE_AFTER, r"panama city, panama"]},
     "Belize": {"tier": "haven", "mult": 2.1, "patterns": [r"\bbelize\b"]},
     "Mauritius": {"tier": "haven", "mult": 2.0, "patterns": [r"\bmauritius\b", r"port louis"]},
-    "Bahamas": {"tier": "haven", "mult": 1.9, "patterns": [r"\bbahamas\b", r"\bnassau\b"]},
+    "Bahamas": {"tier": "haven", "mult": 1.9, "patterns": [
+        r"\bbahamas\b", r"\bnassau\b(?!\s+(?:county|community)\b)" + _US_STATE_AFTER]},
     "Nevis": {"tier": "haven", "mult": 2.1, "patterns": [r"\bnevis\b", r"saint kitts", r"st\.? kitts"]},
     "Anguilla": {"tier": "haven", "mult": 2.0, "patterns": [r"\banguilla\b"]},
     "Vanuatu": {"tier": "haven", "mult": 2.1, "patterns": [r"\bvanuatu\b"]},
-    "Samoa": {"tier": "haven", "mult": 2.0, "patterns": [r"\bsamoa\b", r"\bapia\b"]},
+    "Samoa": {"tier": "haven", "mult": 2.0, "patterns": [
+        r"(?<!american )\bsamoa\b", r"\bapia\b"]},
     "Gibraltar": {"tier": "haven", "mult": 1.8, "patterns": [r"\bgibraltar\b"]},
     "Isle of Man": {"tier": "haven", "mult": 1.8, "patterns": [r"isle of man", r"\bdouglas, iom\b"]},
     "Jersey": {"tier": "haven", "mult": 1.8, "patterns": [r"\bjersey, channel\b", r"\bst\.? helier\b"]},
     "Guernsey": {"tier": "haven", "mult": 1.8, "patterns": [r"\bguernsey\b", r"st\.? peter port"]},
     "Liechtenstein": {"tier": "haven", "mult": 1.9, "patterns": [r"\bliechtenstein\b", r"\bvaduz\b"]},
     "Cyprus": {"tier": "haven", "mult": 2.0, "patterns": [r"\bcyprus\b", r"\bnicosia\b", r"\blimassol\b"]},
-    "Malta": {"tier": "haven", "mult": 1.8, "patterns": [r"\bmalta\b", r"\bvalletta\b"]},
+    "Malta": {"tier": "haven", "mult": 1.8, "patterns": [
+        r"\bmalta\b" + _US_STATE_AFTER, r"\bvalletta\b"]},
     "Curacao": {"tier": "haven", "mult": 1.9, "patterns": [r"\bcura[cç]ao\b", r"willemstad"]},
     "Barbados": {"tier": "haven", "mult": 1.7, "patterns": [r"\bbarbados\b", r"bridgetown"]},
 
@@ -70,8 +94,10 @@ JURISDICTIONS: dict[str, dict] = {
         r"\bunited arab emirates\b", r"\bU\.?A\.?E\.?\b", r"\bdubai\b", r"\babu dhabi\b"]},
     "Luxembourg": {"tier": "conduit", "mult": 1.3, "patterns": [r"\bluxembourg\b", r"\bS\.?[àa]\.?r\.?l\.?\b"]},
     "Netherlands": {"tier": "conduit", "mult": 1.2, "patterns": [r"\bnetherlands\b", r"\bB\.?V\.?\b(?! ?islands)"]},
-    "Ireland": {"tier": "conduit", "mult": 1.15, "patterns": [r"\bireland\b", r"\bdublin\b"]},
-    "Switzerland": {"tier": "conduit", "mult": 1.2, "patterns": [r"\bswitzerland\b", r"\bzug\b", r"\bzurich\b"]},
+    "Ireland": {"tier": "conduit", "mult": 1.15, "patterns": [
+        r"\bireland\b", r"\bdublin\b" + _US_STATE_AFTER]},
+    "Switzerland": {"tier": "conduit", "mult": 1.2, "patterns": [
+        r"\bswitzerland\b", r"\bzug\b", r"(?<!lake )\bzurich\b" + _US_STATE_AFTER]},
     "Hungary": {"tier": "conduit", "mult": 1.2, "patterns": [r"\bhungary\b", r"\bbudapest\b"]},
 }
 

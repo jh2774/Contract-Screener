@@ -176,7 +176,8 @@ def month_range(month: str) -> tuple[str, str]:
 #   2  5 Nov 2026: foreign funding read as FPDS codes it; sanctions and export
 #      lists matched on distinctive names; all twelve U.S. lists
 #   3  8 Nov 2026: loan-agreement boilerplate weighed as such; borrowing not
-#      taken for pledged IP; the most telling passage quoted
+#      taken for pledged IP; the most telling passage quoted; U.S. places
+#      (Panama City FL, Moscow ID, Malta NY…) not taken for foreign ones
 RULES_VERSION = 3
 
 

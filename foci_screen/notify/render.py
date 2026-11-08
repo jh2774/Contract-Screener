@@ -195,30 +195,8 @@ def render_text(finding: Finding, run_id: str = "") -> str:
 
 
 def _next_steps(finding: Finding) -> list[str]:
-    cats = {s.category for s in finding.signals}
-    steps: list[str] = []
-    if {"FOCI", "STRUCTURE"} & cats:
-        steps.append("Confirm the contractor's current ownership chain in SAM.gov "
-                     "(immediate and highest-level owner) against the entity's own "
-                     "disclosures.")
-        steps.append("Ask the cognisant security office (DCSA) whether a FOCI "
-                     "mitigation instrument is on file and whether it covers the "
-                     "transaction identified above.")
-        steps.append("Verify whether a change-of-ownership notification under "
-                     "32 CFR Part 117 (NISPOM) was submitted.")
-    if {"IP_COLLATERAL", "IP_TRANSFER"} & cats:
-        steps.append("Confirm that Government data and software rights asserted under "
-                     "the award survive any security interest, and that any assertion "
-                     "list on file remains accurate.")
-        steps.append("Search USPTO assignment records for recorded security interests "
-                     "against patents used in performance "
-                     "(https://assignment.uspto.gov/patent/index.html).")
-    if "SANCTIONS" in cats:
-        steps.append("Adjudicate the sanctions name match against identifiers before "
-                     "taking any action; name similarity alone is not a hit.")
-    steps.append("If a novation, change of name, or change of control has occurred, "
-                 "confirm FAR Subpart 42.12 documentation is complete.")
-    return steps
+    return flags.next_steps({s.category for s in finding.signals},
+                            {s.rule_id for s in finding.signals})
 
 
 def render_html(finding: Finding, run_id: str = "") -> str:

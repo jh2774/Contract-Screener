@@ -179,13 +179,15 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
         facts.append(f"UEI {entity['uei']}"
                      + (f"; parent {entity['parent_name']}" if entity.get("parent_name")
                         and entity.get("parent_name") != company else "") + ".")
+    checks = next_steps({s.get("category", "") for s in shown},
+                        {s.get("rule_id", "") for s in shown}, brief=True)
     coverage = [f"{label}: {said}" for label, said in
                 ((finding or {}).get("coverage") or {}).items() if said != "checked"]
     key = notice.get("entity_key", "")
     links = [("Open the contractor in FOCI-Screener",
               f"{base_url.rstrip('/')}/#/entity/{key}")] if base_url and key else []
     return {"flag": flag, "sources": sources, "points": points, "facts": facts,
-            "coverage": coverage, "links": links,
+            "checks": checks, "coverage": coverage, "links": links,
             "more": sum(len(g) for g in list(distinct.values())[POINTS_SHOWN:])}
 
 
@@ -201,6 +203,45 @@ def kind_of(signal: dict) -> tuple:
     head = re.split(r" (?:in|appears in|is named in|found in) (?:an? |the )",
                     title_of(signal), maxsplit=1)[0]
     return (signal.get("rule_id", ""), signal.get("jurisdiction", ""), head)
+
+
+def next_steps(cats: set[str], rules: set[str] = frozenset(),
+               brief: bool = False) -> list[str]:
+    """How to check findings of these categories (and rules), most direct
+    first. `brief`: the first step for each kind of finding, at most three —
+    what fits under a flag in an email."""
+    groups: list[list[str]] = []
+    if any(r.startswith("EXCL-SAM") for r in rules):
+        groups.append([
+            "Read the SAM.gov exclusion record to see how it applies: while it is "
+            "active, FAR subpart 9.4 bars new awards to the excluded party, and contracts "
+            "already in place may continue unless the agency decides otherwise."])
+    if any(r.startswith("SANCTION") for r in rules) or (
+            "SANCTIONS" in cats and not any(r.startswith("EXCL-SAM") for r in rules)):
+        groups.append([
+            "Adjudicate the sanctions name match against identifiers before taking any "
+            "action; name similarity alone is not a hit."])
+    if {"FOCI", "STRUCTURE"} & cats:
+        groups.append([
+            "Confirm the contractor's current ownership chain in SAM.gov (immediate and "
+            "highest-level owner) against the entity's own disclosures.",
+            "Ask the cognisant security office (DCSA) whether a FOCI mitigation "
+            "instrument is on file and whether it covers the transaction identified "
+            "above.",
+            "Verify whether a change-of-ownership notification under 32 CFR Part 117 "
+            "(NISPOM) was submitted."])
+    if {"IP_COLLATERAL", "IP_TRANSFER"} & cats:
+        groups.append([
+            "Confirm that Government data and software rights asserted under the award "
+            "survive any security interest, and that any assertion list on file remains "
+            "accurate.",
+            "Search USPTO assignment records for recorded security interests against "
+            "patents used in performance (https://assignment.uspto.gov/patent/index.html)."])
+    closing = ("If a novation, change of name, or change of control has occurred, "
+               "confirm FAR Subpart 42.12 documentation is complete.")
+    if brief:
+        return [g[0] for g in groups][:3] or [closing]
+    return [step for g in groups for step in g] + [closing]
 
 
 def _money(value: float) -> str:
@@ -261,6 +302,10 @@ def detail_lines(item: dict) -> list[str]:
         out += _wrap(f"What this is: {item['explainer']}", INDENT, "  ")
     if item.get("where"):
         out += _wrap(f"Where to look: {item['where']}", INDENT, "  ")
+    if item.get("checks"):
+        out.append(f"{INDENT}What to check:")
+        for c in item["checks"]:
+            out += _wrap(f"• {c}", INDENT + "  ", "  ")
     if item.get("coverage"):
         out.append(f"{INDENT}Not fully checked:")
         for c in item["coverage"]:
@@ -294,8 +339,13 @@ def worst(items: list[dict]) -> str:
 
 
 INTRO = ("Each flag is a lead to check, not a finding of wrongdoing. Under each one: "
-         "what was found, word for word where there is text, why it counts, and the "
-         "document to open.")
+         "what was found, word for word where there is text, why it counts, the "
+         "document to open, and what to check.")
+
+# What the ratings mean, for a reader who has not met the screen before.
+RATINGS = ("Ratings: CRITICAL and HIGH — strong evidence, worth checking soon; "
+           "MEDIUM — worth a look; LOW — kept on the record, usually nothing to do; "
+           "INFO — a routine change, for information.")
 
 
 def text_body(name: str, items: list[dict], footer: str) -> str:
@@ -307,7 +357,7 @@ def text_body(name: str, items: list[dict], footer: str) -> str:
     if len(items) > 1:
         lines += [heading(item, n) for n, item in enumerate(items, 1)]
         lines.append("")
-    lines += [INTRO, "", "—" * 24, ""]
+    lines += [INTRO, RATINGS, "", "—" * 24, ""]
     for n, item in enumerate(items, 1):
         lines.append(heading(item, n))
         lines += detail_lines(item)
@@ -348,7 +398,7 @@ def html_body(name: str, items: list[dict], footer_html: str) -> str:
         parts.append('<ul style="list-style:none;padding:0;margin:0 0 14px">'
                      + "".join(f'<li style="margin:4px 0">{_heading_html(i, n, True)}</li>'
                                for n, i in enumerate(items, 1)) + "</ul>")
-    parts.append(f'<p style="color:#555;font-size:13.5px">{e(INTRO)}</p>')
+    parts.append(f'<p style="color:#555;font-size:13.5px">{e(INTRO)}<br>{e(RATINGS)}</p>')
     for n, item in enumerate(items, 1):
         parts.append(f'<div id="flag-{n}" style="margin:20px 0 0">'
                      f"<div>{_heading_html(item, n)}</div>"
@@ -397,6 +447,10 @@ def _details_html(item: dict) -> str:
     if item.get("where"):
         out.append(f'<div style="font-size:13.5px"><em>Where to look:</em> '
                    f"{e(item['where'])}</div>")
+    if item.get("checks"):
+        out.append('<div style="margin-top:4px;font-size:13.5px"><em>What to check:'
+                   '</em><ul style="margin:0;padding-left:18px">'
+                   + "".join(f"<li>{e(c)}</li>" for c in item["checks"]) + "</ul></div>")
     if item.get("coverage"):
         out.append('<div style="margin-top:4px;font-size:13.5px"><em>Not fully checked:'
                    '</em><ul style="margin:0;padding-left:18px">'
