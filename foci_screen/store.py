@@ -352,6 +352,16 @@ CREATE TABLE IF NOT EXISTS scope_index (
     fetched_at   TEXT,
     PRIMARY KEY (tenant_id, scope, month, query)
 );
+-- When each scheduled job last called the site, what it was told, and when
+-- it last got work done. A site with no scheduler of its own (Vercel) relies
+-- on outside ones — GitHub Actions, Vercel's cron — and this is how it knows
+-- they are still calling. Site-wide: the jobs cover every workspace.
+CREATE TABLE IF NOT EXISTS job_calls (
+    job        TEXT PRIMARY KEY,
+    asked_at   TEXT NOT NULL,
+    status     TEXT,
+    worked_at  TEXT
+);
 -- When each contractor was last screened in full, finding or not. A watch on
 -- a whole office screens dozens each run, those never screened first, then the
 -- longest ago.
@@ -2691,6 +2701,21 @@ class Store:
         if active_only:
             sql += " AND active=1"
         return self._query(sql + " ORDER BY created_at DESC", (self.tenant_id,))
+
+    def note_job(self, job: str, status: str, worked: bool = False) -> None:
+        """A scheduled job called: when, what it was told, and — if it got
+        something done — that it worked now."""
+        now = _now()
+        with self._tx() as c:
+            c.execute("INSERT INTO job_calls (job, asked_at, status, worked_at)"
+                      " VALUES (?,?,?,?) ON CONFLICT (job) DO UPDATE SET"
+                      " asked_at=excluded.asked_at, status=excluded.status,"
+                      " worked_at=COALESCE(excluded.worked_at, job_calls.worked_at)",
+                      (job, now, status, now if worked else None))
+
+    def job_calls(self) -> dict[str, dict]:
+        """{job: its last call}, for /health and the system check."""
+        return {r["job"]: r for r in self._query("SELECT * FROM job_calls")}
 
     def all_active_watchlists(self) -> list[dict]:
         """Every tenant's active watchlists — for the scheduler, not the API."""

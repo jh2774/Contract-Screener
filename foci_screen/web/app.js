@@ -915,7 +915,7 @@ const VERDICT_LABEL = {
  * is already reading the evidence rather than on a separate screen. */
 /* What each source said in the latest screen: a clean result means something
  * only next to the sources that were actually read. */
-function coverageCard(coverage) {
+function coverageCard(coverage, secNote = "") {
   const rows = Object.entries(coverage).sort(([, a], [, b]) =>
     (a === "checked") - (b === "checked"));
   const gaps = rows.filter(([, said]) => said !== "checked").length;
@@ -925,6 +925,7 @@ function coverageCard(coverage) {
       ? `${gaps} source${gaps === 1 ? " was" : "s were"} not fully checked: nothing found
          there is not the same as nothing there.`
       : "Every source this screen reads was checked."}</div>
+    ${secNote ? `<p style="font-size:13px;margin:0 0 8px">${esc(secNote)}</p>` : ""}
     <table><tbody>${rows.map(([source, said]) => `<tr>
       <td>${esc(source)}</td>
       <td class="${said === "checked" ? "muted" : ""}">${said === "checked"
@@ -960,6 +961,8 @@ function signalList(signals, opts = {}) {
           ${s.is_new ? '<span class="pill warn">new</span>' : ""}</div>
         <div class="why">${esc(s.rationale)}</div>
         ${s.evidence ? `<div class="evidence">${esc(s.evidence)}</div>` : ""}
+        ${s.change ? `<div class="why"><strong>What changed:</strong> ${esc(s.change)}</div>`
+                   : ""}
         <div class="muted" style="margin-top:6px;font-size:12px">
           ${esc(s.rule_id)} · ${esc(s.source)}
           ${s.source_url ? ` · <a href="${esc(s.source_url)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}
@@ -1739,7 +1742,8 @@ async function viewEntity(key, params) {
         see <a href="#/rules">rule precision</a>.</div>
       ${signalList(f.signals, { entityKey: key, dispositions: d.dispositions })}</div>` : ""}
 
-    ${f && f.coverage && Object.keys(f.coverage).length ? coverageCard(f.coverage) : ""}
+    ${f && f.coverage && Object.keys(f.coverage).length
+      ? coverageCard(f.coverage, (f.entity || {}).sec_note) : ""}
 
     ${history.length > 1 ? `<div class="card">
       <h2>Severity over time</h2>

@@ -42,9 +42,15 @@ jobs:
           curl -sS --retry 4 --retry-delay 20 --retry-all-errors --max-time 90 \
             "$SITE/health" > /dev/null || true
           for _ in $(seq 1 200); do
-            r=$(curl -fsS --max-time 600 -X POST "$SITE/v1/schedule/alerts" \
-                "${auth[@]}" -H "Content-Type: application/json" -d '{}') \
-              || { echo "The check failed; stopping."; exit 1; }
+            code=$(curl -sS -o reply.json -w '%{http_code}' --max-time 600 -X POST \
+                   "$SITE/v1/schedule/alerts" "${auth[@]}" \
+                   -H "Content-Type: application/json" -d '{}') || code=000
+            if [ "$code" != "200" ]; then
+              echo "The site answered HTTP $code: $(head -c 300 reply.json 2>/dev/null)"
+              echo "The check failed; stopping."
+              exit 1
+            fi
+            r=$(cat reply.json)
             echo "$r" | jq -c '{status, left, emails}'
             status=$(echo "$r" | jq -r .status)
             if [ "$status" = "already running" ]; then

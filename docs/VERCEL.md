@@ -502,6 +502,16 @@ an email alert list has to be set up again.
     Disconnect and reconnect the store in Vercel → **Storage**, then redeploy.
   * *Max client connections reached*: too many copies of the site are holding connections at
     once. It clears by itself within minutes.
+* **A banner says "Scheduled jobs: … has not called this site" or "last called … hours
+  ago":** the site records every call from the hourly **Scheduled screens** job and the daily
+  alert check, and says so when one stops. Open the repository's **Actions** tab and the
+  job's latest run. Each failed request now prints the site's answer: *HTTP 000* is no
+  answer at all; *HTTP 403* with a page of HTML is a firewall — Vercel's bot protection
+  (the project's **Firewall** settings) challenging GitHub's machines; *HTTP 401* a missing
+  or wrong key; *HTTP 5xx* the site itself, whose **Logs** say why. A workflow that shows no
+  runs at all is disabled: enable it on its Actions page. Until it is fixed, an admin can
+  still screen a watchlist from the site. The banner also shows for up to an hour after a
+  deploy, until the job's next call.
 * **Every page says the API is closed (503):** neither `FOCI_PUBLIC` nor `FOCI_API_KEYS` is
   set. Add `FOCI_PUBLIC` = `true` and redeploy.
 * **"This needs an admin key, and this site has none":** `FOCI_API_KEYS` is not set. Add it

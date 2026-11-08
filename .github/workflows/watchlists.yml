@@ -41,23 +41,30 @@ jobs:
           if [ -n "$KEY" ]; then
             auth=(-H "Authorization: Bearer $KEY")
           fi
+          # What the site says first: which deploy answers, and whether it
+          # can see this job's calls (its "schedule" section).
           curl -sS --retry 4 --retry-delay 20 --retry-all-errors --max-time 90 \
-            "$SITE/health" > /dev/null || true
+            "$SITE/health" | jq -c '{revision, schedule}' || true
           # Each request takes the next watchlist due and marks it run before
           # screening, so one that times out here is not screened again today.
           fails=0
           for _ in $(seq 1 300); do
-            if r=$(curl -fsS --max-time 330 -X POST "${auth[@]}" \
-                   -H "Content-Type: application/json" -d '{}' \
-                   "$SITE/v1/schedule/watchlists"); then
+            code=$(curl -sS -o reply.json -w '%{http_code}' --max-time 330 -X POST \
+                   "${auth[@]}" -H "Content-Type: application/json" -d '{}' \
+                   "$SITE/v1/schedule/watchlists") || code=000
+            if [ "$code" = "200" ]; then
               fails=0
-              echo "$r" | jq -c '{status, left, next}'
-              if [ "$(echo "$r" | jq -r .left)" = "0" ]; then
+              jq -c '{status, left, next}' reply.json
+              if [ "$(jq -r .left reply.json)" = "0" ]; then
                 exit 0
               fi
             else
               fails=$((fails + 1))
-              echo "No answer; the screen keeps what it finished."
+              # The status and the start of the reply say why: 000 is no
+              # answer at all, 401/403 a key or a firewall (Vercel's bot
+              # protection answers 403 with a challenge page), 5xx the site.
+              echo "The site answered HTTP $code: $(head -c 300 reply.json 2>/dev/null)"
+              echo "A screen that was running keeps what it finished."
               if [ "$fails" -ge 3 ]; then
                 echo "Three in a row; stopping."
                 exit 1

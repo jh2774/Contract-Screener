@@ -456,6 +456,7 @@ def health() -> dict:
     diagnosed from outside without a key.
     """
     mail = Mailer(cfg)
+    schedule = schedule_status()
     return {"status": "ok", "version": VERSION, "queue": queue.backend,
             # Which platform answered, and which deploy of it. During a move
             # between hosts this is how to tell the old site from the new one
@@ -477,7 +478,52 @@ def health() -> dict:
             # What an approved notice turns into: render_only, draft, send or
             # redirected.
             "notices": {"mode": notice_sending.state(cfg)["mode"]},
-            "warnings": deployment_warnings()}
+            "schedule": schedule["calls"],
+            "warnings": deployment_warnings() + schedule["warnings"]}
+
+
+# How long a scheduled job may go without calling before the site says so. The
+# screens job asks every hour; the alerts check runs once a day.
+JOB_QUIET_HOURS = {"screens": 3, "alerts": 30}
+JOB_NAMES = {"screens": "the hourly “Scheduled screens” job (GitHub Actions)",
+             "alerts": "the daily alerts check (GitHub Actions and Vercel's cron)"}
+
+
+def schedule_status() -> dict:
+    """When each scheduled job last called the site and last did work, and a
+    warning for each that has gone quiet while it has work to do.
+
+    Only where screens run inside requests (Vercel): there the site has no
+    scheduler of its own, and a job that stops calling stops everything it
+    does without a sound. Seen in November 2026, when four days passed with no
+    scheduled screen and nothing on the site said so."""
+    if queue.backend != "request":
+        return {"calls": {}, "warnings": []}
+    site = store_for(auth.DEFAULT_TENANT)
+    try:
+        calls = site.job_calls()
+        has = {"screens": bool(site.all_active_watchlists()),
+               "alerts": bool(site.alert_workspaces_due("9999-12-31"))}
+    except Exception as exc:            # noqa: BLE001 - /health must answer
+        log.warning("could not read the job calls: %s", exc)
+        return {"calls": {}, "warnings": []}
+    warnings = []
+    for job, hours in JOB_QUIET_HOURS.items():
+        last = (calls.get(job) or {}).get("asked_at") or ""
+        if not has[job] or (last and last >= _hours_ago(hours)):
+            continue
+        what = "watchlists are not being re-screened" if job == "screens" \
+            else "alert lists are not being checked for news"
+        warnings.append(
+            f"Scheduled jobs: {JOB_NAMES[job]} "
+            + (f"last called this site at {last[:16].replace('T', ' ')} UTC"
+               if last else "has not called this site since it was last deployed")
+            + f", so {what}. Check its runs in the repository's Actions tab, and that the "
+              "variable FOCI_SITE_URL is set there. An admin can still run a watchlist from "
+              "the site." + (" (Just after a deploy, allow an hour.)" if not last else ""))
+    return {"calls": {job: {"asked_at": c.get("asked_at"), "status": c.get("status"),
+                            "worked_at": c.get("worked_at")} for job, c in calls.items()},
+            "warnings": warnings}
 
 
 def _probe_client():
@@ -2399,7 +2445,10 @@ def scheduled_alerts(request: Request, _tenant: str = Depends(require_tenant)) -
     """Check the next workspace whose alert lists are due, and email what is
     new. `left` is how many more are due; ask again until it is 0. `emails` is
     how many lists had something new and were emailed."""
-    return _check_next_workspace(request)
+    result = _check_next_workspace(request)
+    store_for(auth.DEFAULT_TENANT).note_job("alerts", result["status"],
+                                            worked=result["status"] == "checked")
+    return result
 
 
 def _check_next_workspace(request: Request) -> dict:
@@ -2470,6 +2519,8 @@ def daily_check(request: Request, authorization: str = Header(default=""),
             break
     log.info("daily check: %d workspace(s) checked, %d list(s) emailed, %s left",
              checked, emails, last.get("left", 0))
+    store_for(auth.DEFAULT_TENANT).note_job(
+        "alerts", "checked" if checked else last["status"], worked=bool(checked))
     return {"status": last["status"] if not checked else "checked",
             "workspaces": checked, "emails": emails, "left": last.get("left", 0)}
 
@@ -2494,8 +2545,18 @@ def scheduled_watchlist(request: Request, _tenant: str = Depends(require_tenant)
     up to FOCI_SCREEN_SECONDS. `left` is how many more are due.
 
     Only in the hour after each of the day's screening times
-    (FOCI_SCREEN_TIMES); asked at any other time, it says when the next is."""
+    (FOCI_SCREEN_TIMES); asked at any other time, it says when the next is.
+    Every call is recorded (`job_calls`), so the site can say when its
+    scheduler stopped calling."""
     site = store_for(auth.DEFAULT_TENANT)
+    site.note_job("screens", "asked")
+    result = _scheduled_watchlist(request, site)
+    site.note_job("screens", result["status"],
+                  worked=result["status"] not in ("not a screening time", "nothing due"))
+    return result
+
+
+def _scheduled_watchlist(request: Request, site: Store) -> dict:
     window = _screening_now()
     if not window["open"]:
         return {"status": "not a screening time", "left": 0, "next": window["next"],

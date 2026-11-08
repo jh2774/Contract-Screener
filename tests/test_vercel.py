@@ -299,3 +299,46 @@ def test_the_system_check_explains_the_limits():
     assert "page has to stay open" in note["detail"]
     assert syscheck.self_check(object(), "https://x.example", needed=False)["ok"] is None
     assert syscheck.revision({"VERCEL_GIT_COMMIT_SHA": "417b249aa0c0ffee"}) == "417b249"
+
+
+# ----------------------------------------------------- schedulers that stop calling
+
+def test_a_scheduler_that_stops_calling_is_said(tmp_path, env):
+    """November 2026: four days with no scheduled screen on the live site, and
+    nothing on it said so. Every call is recorded now, and a quiet one is a
+    warning on the site's banner and its system check."""
+    c, app_module = boot(tmp_path, env, VERCEL="1", FOCI_SCREEN_TIMES="00:00")
+    site = app_module.store_for("default")
+    site.create_watchlist("AFWERX: every contractor", {"agency": "AFWERX"})
+    health = c.get("/health").json()
+    [warning] = [w for w in health["warnings"] if w.startswith("Scheduled jobs")]
+    assert "“Scheduled screens” job" in warning and "has not called this site" in warning
+
+    answer = c.post("/v1/schedule/watchlists", headers=AUTH).json()
+    calls = c.get("/health").json()["schedule"]
+    assert calls["screens"]["status"] == answer["status"]
+    assert not any(w.startswith("Scheduled jobs") for w in c.get("/health").json()["warnings"])
+
+    with site._tx() as tx:            # as if the job had stopped five hours ago
+        tx.execute("UPDATE job_calls SET asked_at='2026-01-01T00:00:00Z'")
+    [warning] = [w for w in c.get("/health").json()["warnings"]
+                 if w.startswith("Scheduled jobs")]
+    assert "last called this site at 2026-01-01 00:00 UTC" in warning
+    check = syscheck.watchlist_check(site, "request", site.job_calls())
+    assert check["ok"] is False and "Actions tab" in check["fix"]
+
+
+def test_a_scheduler_with_nothing_to_do_is_not_nagged_about(tmp_path, env):
+    c, _ = boot(tmp_path, env, VERCEL="1")
+    assert not any(w.startswith("Scheduled jobs") for w in c.get("/health").json()["warnings"])
+
+
+def test_work_done_is_remembered_apart_from_calls(tmp_path):
+    from foci_screen.store import Store
+    store = Store(str(tmp_path / "jobs.db"), tenant_id="default")
+    store.note_job("screens", "complete", worked=True)
+    worked = store.job_calls()["screens"]["worked_at"]
+    store.note_job("screens", "not a screening time")
+    call = store.job_calls()["screens"]
+    assert call["status"] == "not a screening time" and call["worked_at"] == worked
+    store.close()
