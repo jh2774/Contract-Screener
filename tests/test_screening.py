@@ -110,12 +110,16 @@ class TestRules(unittest.TestCase):
             "The Borrower entered into an Intellectual Property Security Agreement "
             "granting the Collateral Agent a first priority lien on all patents."))
         weak = Document(source="sec_edgar", key="d", text=(
+            "The Company entered into a secured term loan for working capital."))
+        borrowing = Document(source="sec_edgar", key="d2", text=(
             "The Company maintains a revolving credit facility for working capital."))
         s_strong = engine.rule_ip_collateral(strong, self._ctx())
         s_weak = engine.rule_ip_collateral(weak, self._ctx())
         self.assertTrue(s_strong)
         self.assertTrue(s_weak)
         self.assertGreater(s_strong[0].score, s_weak[0].score * 1.5)
+        # Borrowing with nothing secured pledges nothing.
+        self.assertEqual(engine.rule_ip_collateral(borrowing, self._ctx()), [])
         self.assertIn("252.227-7013", " ".join(self.contracts[0].ip_clause_hits))
 
     def test_ip_clause_multiplier_applies(self):
@@ -219,11 +223,17 @@ class TestEvidenceQuality(unittest.TestCase):
         self.assertLess(weak[0].score, strong[0].score / 2)
         self.assertIn("event-of-default clause", weak[0].rationale)
 
-    def test_unsecured_revolver_is_a_weak_ip_collateral_match(self):
+    def test_unsecured_revolver_is_not_ip_collateral(self):
+        """Once a weak match; on the live site it put "IP pledged as
+        collateral" on Lockheed Martin's unsecured 364-day revolver."""
         doc = Document(source="sec_edgar", key="rev", doc_type="8-K",
                        text=("Bank of America, N.A., as administrative agent under "
                              "the 364-Day Revolving Credit Agreement."))
-        signals = engine.rule_ip_collateral(doc, self.ctx)
+        self.assertEqual(engine.rule_ip_collateral(doc, self.ctx), [])
+        secured = Document(source="sec_edgar", key="rev2", doc_type="8-K",
+                           text=("Bank of America, N.A., as administrative agent and "
+                                 "secured party under the Revolving Credit Agreement."))
+        signals = engine.rule_ip_collateral(secured, self.ctx)
         self.assertTrue(signals)
         self.assertIn(signals[0].severity, ("info", "low"))
         self.assertIn("Weak match", signals[0].rationale)

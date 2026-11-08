@@ -350,9 +350,16 @@ whole feed. Four mechanisms hold precision:
   codes in metadata and interpreted by a structured rule for the same reason.
 - *Evidence quality.* A phrase in an executed 8-K exhibit and the same phrase in a 10-K risk
   factor are not equivalent. Matches are damped for periodic reports (×0.35), conditional
-  phrasing (×0.5), and definitional or event-of-default clauses (×0.4) — every
+  phrasing (×0.5), definitional or event-of-default clauses (×0.4), lists of what would count
+  as a default ("(d) Borrower makes a general assignment for the benefit of creditors", ×0.4)
+  and "further assurances" wording ("as Lender may at any time request", ×0.3) — every
   investment-grade revolver defines default to include the borrower's bankruptcy, and that says
-  nothing about the borrower.
+  nothing about the borrower. A definition is not damped when it names an agreement that exists
+  ("the IP Security Agreement attached hereto as Exhibit E"). Each rule quotes the most telling
+  passage in a document, not the first; borrowing words alone ("credit agreement",
+  "administrative agent") are not taken for pledged IP; and "liquidation preference" or "the
+  administration of this Agreement" are not insolvency. A signal's title names the evidence and
+  its document: "IP security agreement found in an exhibit (EX-10.2) to a Form 8-K filed …".
 - *Corroboration cap.* Composite severity may exceed the worst individual signal by at most one
   band, and only when two signals independently reach it. A pile of weak hits cannot manufacture
   a CRITICAL.

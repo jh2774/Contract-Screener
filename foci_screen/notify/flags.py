@@ -100,6 +100,27 @@ def excerpt(text: str, limit: int = 320) -> str:
     return flat if len(flat) <= limit else flat[:limit].rsplit(" ", 1)[0] + "…"
 
 
+# An exclusion record is a list of fields; these say what it is.
+EXCLUSION_FIELDS = ("Name", "Unique Entity ID", "CAGE", "Excluding Agency",
+                    "Exclusion Type", "Active Date", "Termination Date",
+                    "Additional Comments")
+
+
+def found_text(signal: dict, limit: int = 320) -> str:
+    """The evidence to quote. A SAM.gov exclusion record is summed up by the
+    fields that say who is excluded, by whom and until when — pasted whole,
+    its first lines are the extract's file name and the street address."""
+    evidence = signal.get("evidence", "")
+    if signal.get("source") == "sam_exclusions":
+        fields = dict(line.split(": ", 1) for line in evidence.splitlines()
+                      if ": " in line)
+        picked = [f"{k}: {fields[k].strip()}" for k in EXCLUSION_FIELDS
+                  if fields.get(k, "").strip()]
+        if picked:
+            return excerpt("; ".join(picked), limit + 200)
+    return excerpt(evidence, limit)
+
+
 # -------------------------------------------------------------- the items
 
 def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
@@ -109,19 +130,21 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
     signals = sorted((finding or {}).get("signals") or [],
                      key=lambda s: (rank(s.get("severity", "")), -float(s.get("score") or 0)))
     shown = [s for s in signals if s.get("severity") != "info"] or signals
-    # One point per kind of evidence: the same rule on three passages of one
-    # filing is one thing found, in three places.
-    distinct: dict[str, list[dict]] = {}
+    # One point per kind of evidence: the same rule finding the same thing in
+    # three passages, or three filings, is one thing found in three places.
+    # Grouped by what a title says before it names its document ("… found
+    # in an exhibit to a Form 8-K filed …"), so the document does not split it.
+    distinct: dict[tuple, list[dict]] = {}
     for s in shown:
-        distinct.setdefault(_SOURCE_NOTE.sub("", readable(s.get("title", ""))), []).append(s)
+        distinct.setdefault(kind_of(s), []).append(s)
     if distinct:
         first = next(iter(distinct))
         others = list(dict.fromkeys(
             CATEGORY.get(group[0].get("category", ""), "")
-            for title, group in distinct.items() if title != first))
+            for key, group in distinct.items() if key != first))
         others = [o for o in others if o]
         more = len(shown) - len(distinct[first])
-        flag = f"{company} — {first.rstrip('.')}"
+        flag = f"{company} — {title_of(distinct[first][0]).rstrip('.')}"
         if more:
             flag += (f", and {more} more finding{'s' if more != 1 else ''}"
                      + (f": {', '.join(others)}" if others else ""))
@@ -129,13 +152,13 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
         flag = f"{company} was flagged"
     sources = list(dict.fromkeys(x for x in (source_label(s) for s in shown) if x))
     points = []
-    for title, group in list(distinct.items())[:POINTS_SHOWN]:
+    for group in list(distinct.values())[:POINTS_SHOWN]:
         s = group[0]
         key = s.get("document_key", "")
         points.append({
             "severity": s.get("severity", ""),
-            "title": title,
-            "found": excerpt(s.get("evidence", "")),
+            "title": title_of(s),
+            "found": found_text(s),
             "why": excerpt(s.get("rationale", ""), 600),
             "document": titles.get(key, ""),
             "url": s.get("source_url", ""),
@@ -164,6 +187,20 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
     return {"flag": flag, "sources": sources, "points": points, "facts": facts,
             "coverage": coverage, "links": links,
             "more": sum(len(g) for g in list(distinct.values())[POINTS_SHOWN:])}
+
+
+def title_of(signal: dict) -> str:
+    """A signal's title for a reader, without a source name the source list
+    already gives ("… (SAM.gov)")."""
+    return _SOURCE_NOTE.sub("", readable(signal.get("title", "")))
+
+
+def kind_of(signal: dict) -> tuple:
+    """What a signal found, apart from where: its rule, its country, and its
+    title up to the document it names."""
+    head = re.split(r" (?:in|appears in|is named in|found in) (?:an? |the )",
+                    title_of(signal), maxsplit=1)[0]
+    return (signal.get("rule_id", ""), signal.get("jurisdiction", ""), head)
 
 
 def _money(value: float) -> str:

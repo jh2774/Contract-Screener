@@ -129,12 +129,23 @@ IP_COLLATERAL_TERMS = [
     "foreclose on the collateral", "event of default",
 ]
 
+# Words about borrowing that say nothing about anything being pledged: an
+# investment-grade company's unsecured revolving credit facility has a credit
+# agreement, an administrative agent and events of default, and no collateral.
+# On their own they are not evidence of pledged IP (seen on Lockheed Martin's
+# 364-day revolver, raised as "IP pledged as collateral").
+DEBT_ONLY_TERMS = {"credit agreement", "administrative agent", "revolving credit facility",
+                   "event of default", "debenture"}
+
 IP_TRANSFER_TERMS = [
     "assignment of patents", "patent assignment", "sale of intellectual property",
     "divest", "divestiture", "exclusive license", "exclusive licence",
     "technology transfer agreement", "nunc pro tunc assignment",
     "assignment for the benefit of creditors", "chapter 11", "chapter 7",
-    "receivership", "administration", "insolvency", "363 sale",
+    # Not "administration" alone: "the administration and enforcement of this
+    # Agreement" is in every loan agreement and says nothing about insolvency.
+    "receivership", "into administration", "administration order",
+    "administrator was appointed", "administrators were appointed", "insolvency", "363 sale",
     "asset purchase agreement", "wind down", "wind-down", "liquidation",
     "transfer of technical data", "source code escrow", "release of source code",
 ]
@@ -190,6 +201,25 @@ JURISDICTION_REGEX = {name: _compile(meta["patterns"]) for name, meta in JURISDI
 IP_CLAUSE_REGEX = {label: re.compile(p, re.IGNORECASE) for label, p in IP_CLAUSE_PATTERNS.items()}
 _TERM_CACHE: dict[str, re.Pattern] = {}
 
+# A term that means something else when a particular word follows it:
+# "liquidation preference" is in nearly every venture financing, and says
+# nothing about a company being wound up.
+NOT_WHEN_FOLLOWED_BY = {
+    "liquidation": re.compile(r"\s*(?:preferences?|value|amounts?|events?|basis|price|"
+                              r"rights?|distributions?)\b", re.I),
+}
+
+
+def _occurrences(text: str, term: str):
+    rx = _TERM_CACHE.get(term)
+    if rx is None:
+        rx = _TERM_CACHE[term] = _term_regex(term)
+    after = NOT_WHEN_FOLLOWED_BY.get(term.lower())
+    for m in rx.finditer(text):
+        if after is not None and after.match(text, m.end()):
+            continue
+        yield m
+
 
 def _snippet(text: str, start: int, end: int, pad: int = 100) -> str:
     lo = max(0, start - pad)
@@ -226,11 +256,23 @@ def find_terms_with_pos(text: str, terms: list[str]) -> list[tuple[str, str, int
     """Return [(term, snippet, match_offset)] for each whole-term hit."""
     out: list[tuple[str, str, int]] = []
     for term in terms:
-        rx = _TERM_CACHE.get(term)
-        if rx is None:
-            rx = _TERM_CACHE[term] = _term_regex(term)
-        m = rx.search(text)
+        m = next(_occurrences(text, term), None)
         if m:
+            out.append((term, _snippet(text, m.start(), m.end(), 110), m.start()))
+    return out
+
+
+def find_term_occurrences(text: str, terms: list[str],
+                          per_term: int = 200) -> list[tuple[str, str, int]]:
+    """Every whole-term hit, up to `per_term` of each: [(term, snippet, offset)].
+    A rule picks the most telling of them, not merely the first — a loan
+    agreement names its IP security agreement once in the operative part and
+    a dozen times in its events of default."""
+    out: list[tuple[str, str, int]] = []
+    for term in terms:
+        for n, m in enumerate(_occurrences(text, term)):
+            if n >= per_term:
+                break
             out.append((term, _snippet(text, m.start(), m.end(), 110), m.start()))
     return out
 

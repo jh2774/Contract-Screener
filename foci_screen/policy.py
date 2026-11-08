@@ -30,6 +30,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
+from .models import signal_ref
+
 SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"]
 
 CATEGORIES: dict[str, str] = {
@@ -284,6 +286,16 @@ def _signal_id(signal) -> str:
     return signal.key()
 
 
+def _covered(signal, already_notified: set[str]) -> bool:
+    """Whether a notice has covered this signal: the same passage, or — where
+    the document has not changed since — the same rule on the same document."""
+    if _signal_id(signal) in already_notified:
+        return True
+    document = _attr(signal, "document_key", "") or ""
+    return bool(document) and not _attr(signal, "is_new", False) \
+        and signal_ref(_attr(signal, "rule_id", ""), document) in already_notified
+
+
 def _at_least(severity: str, floor: str) -> bool:
     try:
         return SEVERITY_ORDER.index(severity) >= SEVERITY_ORDER.index(floor)
@@ -298,7 +310,7 @@ def decide_notice(severity: str, signals: list, policy: ScreeningPolicy,
     Works on Signal objects or on the dicts stored in a finding's payload, so
     the same function drives the live decision and the preview over history.
     """
-    unseen = [s for s in signals if _signal_id(s) not in already_notified]
+    unseen = [s for s in signals if not _covered(s, already_notified)]
     if not unseen:
         return NoticeDecision(False, "Everything in this finding has already been "
                                      "the subject of a notice.")

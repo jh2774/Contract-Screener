@@ -26,6 +26,13 @@ def signal_key(rule_id: str, evidence: str) -> str:
     return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
 
 
+def signal_ref(rule_id: str, document_key: str) -> str:
+    """A rule firing on a document, whichever passage of it is quoted: what a
+    notice has covered, so a better quotation of an unchanged document is not
+    news (`Store.notified_signal_ids`)."""
+    return f"ref:{rule_id}|{document_key}"
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 

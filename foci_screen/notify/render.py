@@ -13,6 +13,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from ..models import Finding, Signal
+from . import flags
 
 SEVERITY_LABEL = {
     "critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM",
@@ -70,16 +71,19 @@ def _fmt_money(value: float) -> str:
 
 
 def _signal_block(sig: Signal, index: int) -> str:
+    as_dict = sig.to_dict()
     lines = [
-        f"  {index}. [{SEVERITY_LABEL.get(sig.severity, sig.severity)}] {sig.title}",
+        f"  {index}. [{SEVERITY_LABEL.get(sig.severity, sig.severity)}] "
+        f"{flags.readable(sig.title)}",
         f"     Why flagged: {sig.rationale}",
     ]
     if sig.evidence:
-        excerpt = " ".join(sig.evidence.split())[:400]
+        excerpt = flags.found_text(as_dict, 400)
         lines.append(f'     Source text: "{excerpt}"')
     if sig.source_url:
         lines.append(f"     Reference:   {sig.source_url}")
-    lines.append(f"     Basis:       {sig.source} | rule {sig.rule_id}"
+    source = flags.source_label(as_dict) or sig.source
+    lines.append(f"     Basis:       {source} | rule {sig.rule_id}"
                  f"{' | NEW since last screen' if sig.is_new else ''}")
     return "\n".join(lines)
 
@@ -166,6 +170,16 @@ def render_text(finding: Finding, run_id: str = "") -> str:
     for step in _next_steps(finding):
         parts.append(f"  - {step}")
     parts.append("")
+
+    # What could not be read for this contractor, so a quiet section of the
+    # results is never taken for a clean one.
+    gaps = [(label, said) for label, said in (finding.coverage or {}).items()
+            if said != "checked"]
+    if gaps:
+        parts.append("SOURCES NOT FULLY CHECKED")
+        for label, said in gaps:
+            parts.append(f"  - {label}: {said}")
+        parts.append("")
 
     parts.append("LIMITATIONS")
     parts.append("  " + "\n  ".join(_wrap(DISCLAIMER, 92)))

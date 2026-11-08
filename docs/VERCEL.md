@@ -405,8 +405,13 @@ so keep it modest there. The portfolio shows how far it has got.
 **When the screening rules change, everything is screened again.** On 5 November 2026 the
 rules changed in ways that alter results — foreign funding read as FPDS codes it, sanctions and
 export lists matched on distinctive names, all twelve U.S. lists rather than Treasury's alone —
-so every contractor screened before then is due again, at the screening times or with
-**Screen all … now**.
+and again on 8 November (loan-agreement boilerplate weighed as such, borrowing not taken for
+pledged IP), so every contractor screened under the earlier rules is due again, at the
+screening times or with **Screen all … now**. Each screen records the version of the rules it
+ran under (`RULES_VERSION` in `foci_screen/scopes.py`), so screens the old code runs before a
+new version is deployed are redone too. A re-screen does not re-raise a notice someone has
+already approved or rejected: the same rule on the same unchanged document counts as covered,
+whichever passage of it is quoted.
 
 **An admin can screen all of it now.** With the admin key saved in the browser (the button at
 the top right reads **Admin key ✓**), or signed in to the site's own workspace, the office's

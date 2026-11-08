@@ -81,8 +81,10 @@ def _sev(score: float) -> str:
 # which mentions nearly every adverse concept somewhere, scores like a distress
 # event — the single largest source of false positives in early testing.
 
+# "may", but not the month: "dated as of May 1, 2026" is not a hedge, and every
+# agreement signed in May was being marked down as conditional.
 HEDGE_RX = re.compile(
-    r"\b(?:if|may|might|could|would|whether|in the event|no assurance|"
+    r"\b(?:if|may(?!\s+\d{1,2}\b)|might|could|would|whether|in the event|no assurance|"
     r"risk that|risks? relating|potential(?:ly)?|from time to time|"
     r"we expect|we anticipate|we believe|subject to|there can be no)\b", re.I)
 
@@ -98,11 +100,48 @@ DEFINITIONAL_RX = re.compile(
     r"\bhereinafter referred\b|\bshall have the meaning\b|\bas such term is\b)", re.I)
 
 
-def _evidence_weight(doc: Document, snippet: str) -> tuple[float, str]:
+# A loan agreement lists what would count as a default — "(d) Borrower makes
+# a general assignment for the benefit of creditors; (e) Borrower files a
+# petition…" — and every such list names insolvency. It is a contingency the
+# parties drafted for, not an event. Seen on the live site in a venture-debt
+# agreement, raised as "IP transfer or distress".
+CONTINGENT_RX = re.compile(
+    r"(?:\(\s*(?:[a-z]{1,2}|[ivx]{1,5}|\d{1,2})\s*\)\s*(?:the\s+|any\s+|such\s+|each\s+)?"
+    r"(?:(?:Borrower|Company|Grantor|Debtor|Issuer|Guarantor|Obligor|Loan Part(?:y|ies)|"
+    r"Credit Part(?:y|ies)|Subsidiar(?:y|ies)|Person|Maker|Pledgor)s?\b[^.;]{0,80}?"
+    r"\b(?:makes|files|becomes|admits|commences|consents|is adjudicated|applies|"
+    r"shall (?:make|file|become|commence|admit))\b"
+    r"|the (?:bankruptcy|insolvency|liquidation|dissolution)\b)"
+    r"|\bno (?:Insolvency|Bankruptcy) (?:Proceeding|Event)\b"
+    r"|\bthere (?:occurs|shall occur|shall have occurred) any\b"
+    r"|\bupon the occurrence (?:and during the continuance )?of (?:an?|any) "
+    r"(?:Event of )?Default\b"
+    r"|\bif any of the following\b)", re.I)
+
+# "…such further conveyances, assignments and instruments as Lender may at any
+# time request": in nearly every loan agreement, and about paperwork.
+FURTHER_ASSURANCES_RX = re.compile(
+    r"\bas (?:the\s+)?(?:Lenders?|Agent|Secured Party|Collateral Agent|Holders?|"
+    r"Purchasers?|Investors?) may (?:at any time |from time to time )?(?:reasonably )?"
+    r"(?:request|require)\b", re.I)
+
+# Words that place an agreement in the world rather than in a definition: one
+# attached, dated, entered into or granted. "The IP Collateral as defined in the
+# Intellectual Property Security Agreement attached hereto as Exhibit E" is a
+# definition of an agreement that exists.
+OPERATIVE_RX = re.compile(
+    r"\b(?:attached hereto|attached as|dated as of|entered into|executed and delivered|"
+    r"hereby grants?|has granted|granted to|recorded with the)\b", re.I)
+
+
+def _evidence_weight(doc: Document, snippet: str,
+                     names_agreement: bool = False) -> tuple[float, str]:
     """Return (multiplier, human-readable caveat) for a prose match.
 
     The caveat text is surfaced in the notice, so a contracting officer can see
-    not just that we scored something down but why.
+    not just that we scored something down but why. `names_agreement`: the
+    match names a specific agreement, so operative wording around it outweighs
+    a definition.
     """
     weight = 1.0
     caveats: list[str] = []
@@ -116,7 +155,17 @@ def _evidence_weight(doc: Document, snippet: str) -> tuple[float, str]:
     if HEDGE_RX.search(snippet):
         weight *= 0.5
         caveats.append("is phrased conditionally rather than as a completed transaction")
-    if DEFINITIONAL_RX.search(snippet):
+    if CONTINGENT_RX.search(snippet):
+        weight *= 0.4
+        caveats.append(
+            "is one item in a list of what would count as a default, which every loan "
+            "agreement has, not something that has happened")
+    if FURTHER_ASSURANCES_RX.search(snippet):
+        weight *= 0.3
+        caveats.append("is standard 'further assurances' wording, found in nearly every "
+                       "loan agreement")
+    if DEFINITIONAL_RX.search(snippet) and not (names_agreement
+                                               and OPERATIVE_RX.search(snippet)):
         weight *= 0.4
         caveats.append(
             "sits inside a definitional or event-of-default clause, which "
@@ -125,6 +174,61 @@ def _evidence_weight(doc: Document, snippet: str) -> tuple[float, str]:
     if not caveats:
         return 1.0, ""
     return weight, " Weight reduced: this match " + "; and it ".join(caveats) + "."
+
+
+def describe(doc: Document) -> str:
+    """The document a match is in, as a reader would name it: "an exhibit
+    (EX-10.1) to a Form 8-K filed 2026-10-02", "the company's website"."""
+    meta = doc.meta or {}
+    filed = (doc.published or "")[:10]
+    when = f" filed {filed}" if filed else ""
+    if doc.source == "sec_edgar":
+        form = (doc.doc_type or "").strip()
+        exhibit = str(meta.get("file_type") or "").strip()
+        if exhibit.upper().startswith("EX"):
+            return (f"an exhibit ({exhibit}) to a Form {form}{when}" if form
+                    else f"an SEC exhibit ({exhibit}){when}")
+        return f"a Form {form}{when}" if form else f"an SEC filing{when}"
+    if doc.source == "web":
+        if (doc.doc_type or "").endswith("_release"):
+            return "a company release" + (f" of {filed}" if filed else "")
+        return "the company's website"
+    return {"iapd": "the SEC's adviser register (IAPD)",
+            "fpds": "the federal award record (FPDS)",
+            "usaspending": "the award record (USAspending)",
+            "uspto": "USPTO assignment records", "samgov": "the SAM.gov registration",
+            "sam_exclusions": "SAM.gov's exclusion list"}.get(doc.source, "a source document")
+
+
+# What a bare country mention is, where the text says: a company incorporated
+# there (often a subsidiary), or an address (an office, a factory, a supplier).
+# Read from the words just before the country itself, so "incorporated in
+# Delaware, with a supplier in China" is not a company incorporated in China.
+INCORPORATED_RX = re.compile(
+    r"\b(?:incorporated|organi[sz]ed|registered|formed)\s+(?:in|under the laws of)\s+"
+    r"(?:the\s+)?(?:(?:People's\s+)?Republic\s+of\s+)?$", re.I)
+ADDRESS_RX = re.compile(
+    r"\b\d{1,5}\s*(?:[A-Z][\w.]*\s+){0,4}(?:Road|Rd|Street|St|Avenue|Ave|Boulevard|"
+    r"Blvd|Building|Bldg|Floor|Suite|District|Lane|Highway|Park)\b\.?", re.I)
+
+
+def _mention_kind(snippet: str, jurisdiction: str) -> str:
+    text = snippet or ""
+    spots = [m.start() for rx in lex.JURISDICTION_REGEX.get(jurisdiction, [])
+             for m in [rx.search(text)] if m]
+    if not spots:
+        return ""
+    before = text[max(0, min(spots) - 120):min(spots)]
+    if INCORPORATED_RX.search(before):
+        return "incorporated"
+    addresses = list(ADDRESS_RX.finditer(before))
+    if addresses:
+        # The address runs on to the country: a city and a province, commas
+        # between, no sentence ending in between.
+        tail = before[addresses[-1].end():]
+        if len(tail) <= 70 and "." not in tail and ";" not in tail:
+            return "address"
+    return ""
 
 
 # --------------------------------------------------------------------- rules
@@ -177,7 +281,8 @@ def rule_foci_jurisdiction(doc: Document, ctx: RuleContext) -> list[Signal]:
             signals.append(Signal(
                 rule_id="FOCI-JURIS-02", category="FOCI", severity=_sev(score),
                 score=score,
-                title=f"New ownership event at contractor with standing {name} nexus",
+                title=(f"New ownership event at a contractor with a standing {name} "
+                       f"connection, in {describe(doc)}"),
                 rationale=(
                     f"New text in this source describes an ownership or control event "
                     f"({event_terms}). The {name} ({lex.jurisdiction_tier(name)}) "
@@ -203,7 +308,7 @@ def rule_foci_jurisdiction(doc: Document, ctx: RuleContext) -> list[Signal]:
                 f"ownership must be reported to the CSA.")
             score = _score("FOCI", ctx, mult * quality)
             rule_id = "FOCI-JURIS-01"
-            title = f"{name} nexus in {doc.source} document"
+            title = f"{name} named beside ownership language in {describe(doc)}"
         else:
             rationale = (
                 f"{name} ({tier} jurisdiction) is named in this filing without an "
@@ -211,11 +316,24 @@ def rule_foci_jurisdiction(doc: Document, ctx: RuleContext) -> list[Signal]:
                 f"ownership rather than as a concluded FOCI determination — the "
                 f"mention may be geographic or historical rather than an ownership "
                 f"connection.")
+            kind = _mention_kind(snippet, name)
+            if kind == "incorporated":
+                rationale += (f" The text names a company incorporated in {name}, often a "
+                              f"subsidiary or affiliate: check whether it is part of the "
+                              f"contractor's group and what it does.")
+            elif kind == "address":
+                rationale += (f" The text is an address in {name} — an office, factory or "
+                              f"supplier. It says where something is, not who owns the "
+                              f"contractor.")
             score = _score("FOCI", ctx, mult * 0.45 * quality)
             # Distinct id: a bare mention is not corroborating evidence and must
             # not be eligible to trigger the compound rule.
             rule_id = "FOCI-MENTION-01"
-            title = f"{name} named in {doc.source} document (no transaction identified)"
+            title = ({"incorporated": f"A company incorporated in {name} is named in "
+                                      f"{describe(doc)} (no transaction identified)",
+                      "address": f"An address in {name} appears in {describe(doc)} "
+                                 f"(no transaction identified)"}.get(kind)
+                     or f"{name} named in {describe(doc)} (no transaction identified)")
         rationale += caveat
         signals.append(Signal(
             rule_id=rule_id, category="FOCI", severity=_sev(score), score=score,
@@ -228,18 +346,23 @@ def rule_foci_jurisdiction(doc: Document, ctx: RuleContext) -> list[Signal]:
 def rule_ip_collateral(doc: Document, ctx: RuleContext) -> list[Signal]:
     """IP pledged as loan collateral — the Government's data rights survive a
     foreclosure only if properly asserted, so this is worth a KO's attention."""
-    hits = lex.find_terms(doc.text, lex.IP_COLLATERAL_TERMS)
-    if not hits:
+    hits = lex.find_term_occurrences(doc.text, lex.IP_COLLATERAL_TERMS)
+    # Borrowing is not pledging: something must be secured, liened or pledged.
+    if not hits or all(t.lower() in lex.DEBT_ONLY_TERMS for t, _, _ in hits):
         return []
     strong = {"intellectual property security agreement", "patent security agreement",
               "trademark security agreement", "collateral assignment of patents",
               "security interest in the patents", "security interest in intellectual property",
               "pledge of intellectual property", "pledged intellectual property"}
-    matched_terms = {t.lower() for t, _ in hits}
+    secured = [h for h in hits if h[0].lower() not in lex.DEBT_ONLY_TERMS]
+    matched_terms = {t.lower() for t, _, _ in secured}
     is_strong = bool(matched_terms & strong)
     mult = 1.0 if is_strong else 0.45
-    snippet = hits[0][1]
-    quality, caveat = _evidence_weight(doc, snippet)
+    # The passage that says most: one naming an IP security agreement if there
+    # is one, then the one least hedged, then the earliest — among passages
+    # that say something is secured, so "as administrative agent" is never it.
+    _, quality, caveat, snippet = _best_passage(doc, secured, strong, quality_first=False,
+                                                agreement_terms=strong)
     score = _score("IP_COLLATERAL", ctx, mult * quality)
     term_list = ", ".join(sorted(matched_terms)[:5])
     clause_note = ""
@@ -258,37 +381,76 @@ def rule_ip_collateral(doc: Document, ctx: RuleContext) -> list[Signal]:
     rationale += caveat
     return [Signal(
         rule_id="IPCOL-01", category="IP_COLLATERAL", severity=_sev(score), score=score,
-        title="Intellectual property pledged as collateral",
+        title=(f"IP security agreement found in {describe(doc)}" if is_strong else
+               f"Loan-security wording found in {describe(doc)} (no IP security "
+               f"agreement named)"),
         rationale=rationale, evidence=snippet[:600], source=doc.source,
         source_url=doc.url or ctx.source_url, is_new=ctx.is_new)]
 
 
 def rule_ip_transfer(doc: Document, ctx: RuleContext) -> list[Signal]:
     """Outright IP movement: assignment, exclusive licence, insolvency."""
-    hits = lex.find_terms(doc.text, lex.IP_TRANSFER_TERMS)
+    hits = lex.find_term_occurrences(doc.text, lex.IP_TRANSFER_TERMS)
     if not hits:
         return []
-    terms = sorted({t for t, _ in hits})
+    terms = sorted({t for t, _, _ in hits})
     distress = {"chapter 11", "chapter 7", "receivership", "insolvency",
-                "assignment for the benefit of creditors", "363 sale", "liquidation"}
-    mult = 1.3 if set(terms) & distress else 0.8
-    quality, caveat = _evidence_weight(doc, hits[0][1])
+                "assignment for the benefit of creditors", "363 sale", "liquidation",
+                "into administration", "administration order",
+                "administrator was appointed", "administrators were appointed"}
+    # The least hedged passage — the one that reads as something happening —
+    # and, between equals, one about distress. Its own term sets the weight:
+    # insolvency named only in a list of defaults must not lift an unrelated
+    # sentence about a licence.
+    term, quality, caveat, snippet = _best_passage(doc, hits, distress, quality_first=True)
+    in_distress = term.lower() in distress
+    mult = 1.3 if in_distress else 0.8
     score = _score("IP_TRANSFER", ctx, mult * quality)
     rationale = (
         f"Document references movement or encumbrance of intellectual property "
         f"({', '.join(terms[:5])}). Where the underlying award carries data-rights "
         f"clauses, the Government's licence should be confirmed to survive the "
         f"transaction and the contractor's ability to perform re-verified.")
-    if set(terms) & distress:
+    if in_distress:
         rationale += (" Distress vocabulary present — in insolvency, IP is frequently "
                       "sold free and clear, and Government rights must be asserted "
                       "in the proceeding to be preserved.")
     rationale += caveat
     return [Signal(
         rule_id="IPXFER-01", category="IP_TRANSFER", severity=_sev(score), score=score,
-        title="Intellectual property transfer or distress indicator",
-        rationale=rationale, evidence=hits[0][1][:600], source=doc.source,
+        title=(f"Insolvency or distress wording found in {describe(doc)}"
+               if in_distress else
+               f"IP sale, assignment or exclusive licence found in {describe(doc)}"),
+        rationale=rationale, evidence=snippet[:600], source=doc.source,
         source_url=doc.url or ctx.source_url, is_new=ctx.is_new)]
+
+
+def _best_passage(doc: Document, hits: list[tuple[str, str, int]], preferred: set[str],
+                  *, quality_first: bool,
+                  agreement_terms: set[str] | frozenset = frozenset()
+                  ) -> tuple[str, float, str, str]:
+    """(term, weight, caveat, snippet) of the most telling occurrence: by
+    weight then preferred term (`quality_first`), or preferred term then
+    weight; the earliest between equals.
+
+    Weighed preferred terms first, each group in document order, and stopped
+    at the first passage at the document's full weight: nothing after it can
+    beat it. A long agreement mentions its security agreement hundreds of
+    times; this weighs as few of them as it must."""
+    ceiling, _ = _evidence_weight(doc, "")
+    best = None
+    for term, snippet, pos in sorted(hits, key=lambda h: (h[0].lower() not in preferred,
+                                                          h[2])):
+        pref = term.lower() in preferred
+        quality, caveat = _evidence_weight(
+            doc, snippet, names_agreement=term.lower() in agreement_terms)
+        key = (quality, pref, -pos) if quality_first else (pref, quality, -pos)
+        if best is None or key > best[0]:
+            best = (key, term, quality, caveat, snippet)
+        if quality >= ceiling:
+            break
+    _, term, quality, caveat, snippet = best
+    return term, quality, caveat, snippet
 
 
 def rule_uspto_security_interest(doc: Document, ctx: RuleContext) -> list[Signal]:
@@ -507,7 +669,7 @@ def rule_sam_exclusion(doc: Document, ctx: RuleContext) -> list[Signal]:
     rules = ("FAR subpart 9.4 bars new awards to an excluded party; contracts already "
              "in place may continue unless the agency decides otherwise (FAR 9.405-1). "
              "SAM.gov asks that the whole record be read to see how the exclusion "
-             "applies, and it is quoted in full below.")
+             "applies; it is quoted in full on the contractor's page.")
     if whose == "parent":
         rule_id, mult = "EXCL-SAM-PARENT-01", 1.2
         title = "Contractor's parent is excluded from federal awards (SAM.gov)"

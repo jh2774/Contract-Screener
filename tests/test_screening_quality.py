@@ -359,15 +359,15 @@ def test_the_parent_and_the_5_percent_holders_are_checked_against_the_lists():
                      ("NORTHWIND CAPITAL LP", "holder")]
 
 
-def test_contractors_screened_before_the_rules_changed_are_due_again():
+def test_a_contractor_is_due_a_month_after_its_screen():
     from datetime import datetime, timezone
-    early = datetime(2026, 11, 6, tzinfo=timezone.utc)
-    assert scopes.rescreen_before(30, early) == scopes.RULES_CHANGED
     later = datetime(2027, 3, 1, tzinfo=timezone.utc)
     assert scopes.rescreen_before(30, later) == "2027-01-30T00:00:00Z"
 
 
-def test_a_scope_counts_what_is_due(tmp_path):
+def test_a_scope_counts_what_is_due_including_screens_under_earlier_rules(tmp_path):
+    """A screen records the rules it ran under: one the old code ran, however
+    recently, is due again once the new rules are deployed."""
     from test_scopes import AFWERX, award
 
     from foci_screen.store import Store
@@ -376,6 +376,14 @@ def test_a_scope_counts_what_is_due(tmp_path):
     for i in range(3):
         store.save_contract(award(f"A{i}", f"CO{i}", f"UEI{i}"), "r1", f"UEI{i}")
     store.mark_entity_screened("UEI0")
-    assert store.scope_due(AFWERX, "2000-01-01T00:00:00Z") == 2
+    store.mark_entity_screened("UEI1")
+    assert store.scope_due(AFWERX, "2000-01-01T00:00:00Z") == 1
     assert store.scope_due(AFWERX, "2999-01-01T00:00:00Z") == 3
+    with store._tx() as c:          # as the code before versions left it
+        c.execute("UPDATE entity_screens SET rules_version=? WHERE entity_key=?",
+                  (scopes.RULES_VERSION - 1, "UEI1"))
+    assert store.scope_due(AFWERX, "2000-01-01T00:00:00Z") == 2
+    assert [r["entity_key"] for r in store.scope_candidates(
+        AFWERX, "2000-01-01T00:00:00Z", 10)] == ["UEI2", "UEI1"], \
+        "never screened first, then the earlier rules"
     store.close()

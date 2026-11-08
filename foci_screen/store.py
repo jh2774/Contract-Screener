@@ -31,7 +31,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import aliases
-from .models import Change, Document, Finding, signal_key
+from .models import Change, Document, Finding, signal_key, signal_ref
+from .scopes import RULES_VERSION
+
+# A contractor in a scope is due a screen (alias s: its entity_screens row):
+# never screened, screened before a date, or under earlier rules. Takes the
+# date, then the current rules version.
+_DUE = ("(s.screened_at IS NULL OR s.screened_at < ? OR"
+        " COALESCE(s.rules_version, 0) < ?)")
 
 log = logging.getLogger("foci.store")
 
@@ -352,6 +359,7 @@ CREATE TABLE IF NOT EXISTS entity_screens (
     tenant_id    TEXT NOT NULL,
     entity_key   TEXT NOT NULL,
     screened_at  TEXT NOT NULL,
+    rules_version INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (tenant_id, entity_key)
 );
 -- What each account has searched for, opened and screened, newest first: the
@@ -576,6 +584,7 @@ CREATE INDEX IF NOT EXISTS idx_formd_index_filed ON formd_index(filed);
 # would keep its old shape and then fail on the first index over a new column.
 # Applied only where the column is genuinely absent.
 COLUMN_ADDITIONS = [
+    ("entity_screens", "rules_version", "INTEGER NOT NULL DEFAULT 0"),
     ("watchlists", "policy", "TEXT"),
     ("runs", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
     ("runs", "status", "TEXT NOT NULL DEFAULT 'complete'"),
@@ -1436,6 +1445,19 @@ class Store:
                 payload = _with_id(f)
                 seen.update(s["signal_id"] for s in payload.get("signals", [])
                             if s.get("signal_id"))
+
+        # And by rule and document. A signal's id is its rule and the passage
+        # it quotes; when the rules come to quote a better passage of the same
+        # unchanged document, the id changes and the evidence does not. Without
+        # this, every re-screen after such a change re-raised what a reviewer
+        # had already approved or rejected.
+        for run_id in {r["run_id"] for r in rows}:
+            for f in self._query(
+                    "SELECT id, payload FROM findings WHERE tenant_id=? AND entity_key=?"
+                    " AND run_id=?", (self.tenant_id, entity_key, run_id)):
+                seen.update(signal_ref(s.get("rule_id", ""), s.get("document_key", ""))
+                            for s in _with_id(f).get("signals", [])
+                            if s.get("document_key"))
         return seen
 
     def supersede_pending(self, entity_key: str, by_notice_id: str) -> int:
@@ -2843,11 +2865,13 @@ class Store:
         return False
 
     def mark_entity_screened(self, entity_key: str) -> None:
+        """Screened now, under the current rules (`scopes.RULES_VERSION`)."""
         with self._tx() as c:
-            c.execute("INSERT INTO entity_screens (tenant_id, entity_key, screened_at)"
-                      " VALUES (?,?,?) ON CONFLICT (tenant_id, entity_key) DO UPDATE SET"
-                      " screened_at=excluded.screened_at",
-                      (self.tenant_id, entity_key, _now()))
+            c.execute("INSERT INTO entity_screens (tenant_id, entity_key, screened_at,"
+                      " rules_version) VALUES (?,?,?,?) ON CONFLICT (tenant_id, entity_key)"
+                      " DO UPDATE SET screened_at=excluded.screened_at,"
+                      " rules_version=excluded.rules_version",
+                      (self.tenant_id, entity_key, _now(), RULES_VERSION))
 
     def scope_entity_keys(self, scope) -> list[str]:
         clause, params = scope.sql()
@@ -2858,30 +2882,30 @@ class Store:
 
     def scope_candidates(self, scope, screened_before: str, limit: int) -> list[dict]:
         """Contractors in a scope to screen next: never screened first, largest
-        first; then those screened longest ago, before `screened_before`."""
+        first; then those screened under earlier rules or before
+        `screened_before`, longest ago first."""
         clause, params = scope.sql("c")
         return self._query(
             f"SELECT c.entity_key, MAX(c.entity_name) AS entity_name,"
             f" SUM(c.amount) AS obligated, s.screened_at FROM contracts c"
             f" LEFT JOIN entity_screens s ON s.tenant_id=c.tenant_id AND"
             f" s.entity_key=c.entity_key"
-            f" WHERE c.tenant_id=? AND ({clause}) AND (s.screened_at IS NULL OR"
-            f" s.screened_at < ?)"
+            f" WHERE c.tenant_id=? AND ({clause}) AND {_DUE}"
             f" GROUP BY c.entity_key, s.screened_at"
             f" ORDER BY (s.screened_at IS NOT NULL), s.screened_at, SUM(c.amount) DESC,"
             f" c.entity_key LIMIT ?",
-            (self.tenant_id, *params, screened_before, limit))
+            (self.tenant_id, *params, screened_before, RULES_VERSION, limit))
 
     def scope_due(self, scope, screened_before: str) -> int:
         """How many of a scope's contractors are due a screen: never screened,
-        or last screened before `screened_before`."""
+        screened under earlier rules, or last screened before `screened_before`."""
         clause, params = scope.sql("c")
         row = self._one(
             f"SELECT COUNT(DISTINCT c.entity_key) AS n FROM contracts c"
             f" LEFT JOIN entity_screens s ON s.tenant_id=c.tenant_id AND"
             f" s.entity_key=c.entity_key"
-            f" WHERE c.tenant_id=? AND ({clause}) AND (s.screened_at IS NULL OR"
-            f" s.screened_at < ?)", (self.tenant_id, *params, screened_before)) or {}
+            f" WHERE c.tenant_id=? AND ({clause}) AND {_DUE}",
+            (self.tenant_id, *params, screened_before, RULES_VERSION)) or {}
         return int(row.get("n") or 0)
 
     _SEVERITY_RANK = ("CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1"

@@ -167,20 +167,25 @@ def month_range(month: str) -> tuple[str, str]:
     return f"{year}/{mon:02d}/01", f"{year}/{mon:02d}/{last:02d}"
 
 
-# When the screening rules last changed in a way that alters results: every
-# contractor screened before it is due again, not only those screened over a
-# month ago. 5 Nov 2026: foreign funding read as FPDS codes it, sanctions and
-# export lists matched on distinctive names, all twelve U.S. lists.
-RULES_CHANGED = "2026-11-05T12:00:00Z"
+# The version of the screening rules, recorded with every screen. Raise it
+# when the rules change in a way that alters results, and every contractor
+# screened under an earlier version is due again — however recently, and
+# whenever the new version is deployed: a date would miss screens the old
+# code ran between it and the deploy.
+#   1  before 5 Nov 2026 (no version recorded)
+#   2  5 Nov 2026: foreign funding read as FPDS codes it; sanctions and export
+#      lists matched on distinctive names; all twelve U.S. lists
+#   3  8 Nov 2026: loan-agreement boilerplate weighed as such; borrowing not
+#      taken for pledged IP; the most telling passage quoted
+RULES_VERSION = 3
 
 
 def rescreen_before(days: int = 30, now: datetime | None = None) -> str:
-    """Contractors screened before this are screened again: a month ago, or
-    when the rules last changed, whichever is later."""
+    """Contractors screened before this are screened again (a month ago),
+    as are those screened under earlier rules (`RULES_VERSION`)."""
     now = now or datetime.now(timezone.utc)
-    month = (now - timedelta(days=days)).replace(microsecond=0, tzinfo=None) \
+    return (now - timedelta(days=days)).replace(microsecond=0, tzinfo=None) \
         .isoformat() + "Z"
-    return max(month, RULES_CHANGED)
 
 
 def months_back(today, n: int) -> list[str]:
