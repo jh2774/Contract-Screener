@@ -124,8 +124,10 @@ def found_text(signal: dict, limit: int = 320) -> str:
 # -------------------------------------------------------------- the items
 
 def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
-                 base_url: str) -> dict:
-    """What a flagged contractor's item says: its flag line and the detail."""
+                 base_url: str, first_screen: bool = False) -> dict:
+    """What a flagged contractor's item says, in the order it is read: a
+    summary (how much was found and how serious, what changed, the awards),
+    the action items, then the detail of each finding."""
     company = notice.get("entity_name", "")
     signals = sorted((finding or {}).get("signals") or [],
                      key=lambda s: (rank(s.get("severity", "")), -float(s.get("score") or 0)))
@@ -140,8 +142,7 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
     if distinct:
         first = next(iter(distinct))
         others = list(dict.fromkeys(
-            CATEGORY.get(group[0].get("category", ""), "")
-            for key, group in distinct.items() if key != first))
+            short_label(group[0]) for key, group in distinct.items() if key != first))
         others = [o for o in others if o]
         more = len(shown) - len(distinct[first])
         flag = f"{company} — {title_of(distinct[first][0]).rstrip('.')}"
@@ -159,22 +160,35 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
             "severity": s.get("severity", ""),
             "title": title_of(s),
             "found": found_text(s),
+            "change": next((x.get("change") for x in group if x.get("change")), ""),
             "why": excerpt(s.get("rationale", ""), 600),
             "document": titles.get(key, ""),
             "url": s.get("source_url", ""),
             "new": any(x.get("is_new") for x in group),
             "also": len(group) - 1,
         })
-    facts = []
+
+    summary = []
+    if shown:
+        tally: dict[str, int] = {}
+        for s in shown:
+            tally[s.get("severity", "")] = tally.get(s.get("severity", ""), 0) + 1
+        summary.append(f"{len(shown)} finding{'s' if len(shown) != 1 else ''}: "
+                       + ", ".join(f"{n} {sev}" for sev, n in
+                                   sorted(tally.items(), key=lambda x: rank(x[0]))) + ".")
+    summary.append(_what_changed(points, first_screen))
     contracts = (finding or {}).get("contracts") or []
     if contracts:
         total = sum(float(c.get("award_amount") or 0) for c in contracts)
         agencies = sorted({c.get("awarding_sub_agency") or c.get("awarding_agency") or ""
                            for c in contracts} - {""})
-        facts.append(f"{len(contracts)} award{'s' if len(contracts) != 1 else ''} looked at, "
-                     f"{_money(total)} in all" + (f", from {', '.join(agencies[:3])}"
-                                                    if agencies else "") + ".")
+        summary.append(f"{len(contracts)} award{'s' if len(contracts) != 1 else ''} looked "
+                       f"at, {_money(total)} in all"
+                       + (f", from {', '.join(agencies[:3])}" if agencies else "") + ".")
     entity = (finding or {}).get("entity") or {}
+    if entity.get("sec_note"):
+        summary.append(entity["sec_note"])
+    facts = []
     if entity.get("uei"):
         facts.append(f"UEI {entity['uei']}"
                      + (f"; parent {entity['parent_name']}" if entity.get("parent_name")
@@ -186,9 +200,48 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
     key = notice.get("entity_key", "")
     links = [("Open the contractor in FOCI-Screener",
               f"{base_url.rstrip('/')}/#/entity/{key}")] if base_url and key else []
-    return {"flag": flag, "sources": sources, "points": points, "facts": facts,
-            "checks": checks, "coverage": coverage, "links": links,
+    return {"flag": flag, "sources": sources, "summary": summary, "points": points,
+            "facts": facts, "checks": checks, "coverage": coverage, "links": links,
             "more": sum(len(g) for g in list(distinct.values())[POINTS_SHOWN:])}
+
+
+def _what_changed(points: list[dict], first_screen: bool) -> str:
+    if first_screen:
+        return ("What changed: this is the first screen of this contractor, so everything "
+                "below is what it found.")
+    new = [p for p in points if p.get("new") or p.get("change")]
+    if not new:
+        return ("What changed: nothing in it is new since the last screen; it had not been "
+                "raised before.")
+    named = "; ".join(p["title"] for p in new[:3])
+    return (f"What changed since the last screen: {named}"
+            + (f"; and {len(new) - 3} more" if len(new) > 3 else "") + ".")
+
+
+# The kind of finding, for the flag line's "and N more findings: …". By rule
+# where the category would say more than the rule found: an 8-K reporting a
+# material agreement is not "IP pledged as collateral", only a reason to look.
+SHORT_LABELS = (
+    ("EDGAR-8K", "8-K filings"),
+    ("STRUCT-FOREIGN-FUNDING", "foreign funds on an award"),
+    ("STRUCT-", "the award record"),
+    ("CHANGE-", "changes to the award record"),
+    ("EXCL-SAM", "SAM.gov exclusions"),
+    ("SANCTION", "sanctions and export lists"),
+    ("FOCI-MENTION", "countries named"),
+    ("FOCI-IAPD", "foreign investors"),
+    ("FOCI-OWN", "foreign investors"),
+    ("RELEASE-", "company releases"),
+    ("COMPOUND", "foreign ties with an IP encumbrance"),
+)
+
+
+def short_label(signal: dict) -> str:
+    rule = signal.get("rule_id", "")
+    for prefix, label in SHORT_LABELS:
+        if rule.startswith(prefix):
+            return label
+    return CATEGORY.get(signal.get("category", ""), "")
 
 
 def title_of(signal: dict) -> str:
@@ -269,49 +322,64 @@ def _wrap(text: str, indent: str, hang: str = "") -> list[str]:
     return [indent + " ".join((text or "").split())]
 
 
-def detail_lines(item: dict) -> list[str]:
-    """The detailed report under a flag, indented, as plain text."""
-    out: list[str] = []
-    if item.get("points"):
-        out.append(f"{INDENT}What the screen found:")
-        for p in item["points"]:
-            label = LABEL.get(p["severity"], p["severity"].upper())
-            out += _wrap(f"• [{label}] {p['title']}"
-                         + (" — new since the last screen" if p.get("new") else ""),
-                         INDENT + "  ", "  ")
-            if p.get("found"):
-                out += _wrap(f'Found: "{p["found"]}"', INDENT + "    ", "  ")
-            if p.get("why"):
-                out += _wrap(f"Why it counts: {p['why']}", INDENT + "    ", "  ")
-            if p.get("document") or p.get("url"):
-                out += _wrap("Document: " + " — ".join(x for x in (p.get("document"),
-                                                                  p.get("url")) if x),
-                             INDENT + "    ", "  ")
-            if p.get("also"):
-                out += _wrap(f"Also found in {p['also']} other passage"
-                             f"{'s' if p['also'] != 1 else ''}; all are on the "
-                             f"contractor's page.", INDENT + "    ", "  ")
-        if item.get("more"):
-            out.append(f"{INDENT}  …and {item['more']} more on the contractor's page.")
-    for line in (item.get("detail"),):
-        if line:
-            out += _wrap(line, INDENT)
-    for fact in item.get("facts") or []:
-        out += _wrap(fact, INDENT)
-    if item.get("explainer"):
-        out += _wrap(f"What this is: {item['explainer']}", INDENT, "  ")
-    if item.get("where"):
-        out += _wrap(f"Where to look: {item['where']}", INDENT, "  ")
+def summary_of(item: dict) -> list[str]:
+    """The Summary section: what a flagged contractor's item sums up, or a
+    filing change's own detail."""
+    lines = list(item.get("summary") or [])
+    if item.get("detail"):
+        lines.append(item["detail"])
+    return lines
+
+
+def actions_of(item: dict) -> list[str]:
+    """The Action items section: what to check, or where in the filing to
+    look."""
     if item.get("checks"):
-        out.append(f"{INDENT}What to check:")
-        for c in item["checks"]:
-            out += _wrap(f"• {c}", INDENT + "  ", "  ")
+        return list(item["checks"])
+    return [f"Where to look: {item['where']}"] if item.get("where") else []
+
+
+def detail_lines(item: dict) -> list[str]:
+    """Under a flag, as plain text: Summary, Action items, then Details."""
+    out: list[str] = []
+    bullet, under = INDENT + "  ", INDENT + "    "
+    summary, actions = summary_of(item), actions_of(item)
+    if summary:
+        out.append(f"{INDENT}Summary:")
+        out += [line for s in summary for line in _wrap(f"• {s}", bullet)]
+    if actions:
+        out.append(f"{INDENT}Action items:")
+        out += [line for a in actions for line in _wrap(f"• {a}", bullet)]
+    out.append(f"{INDENT}Details:")
+    for p in item.get("points") or []:
+        label = LABEL.get(p["severity"], p["severity"].upper())
+        out += _wrap(f"• [{label}] {p['title']}", bullet)
+        if p.get("found"):
+            out += _wrap(f'Found: "{p["found"]}"', under)
+        if p.get("change"):
+            out += _wrap(f"What changed: {p['change']}", under)
+        if p.get("why"):
+            out += _wrap(f"Why it counts: {p['why']}", under)
+        if p.get("document") or p.get("url"):
+            out += _wrap("Document: " + " — ".join(x for x in (p.get("document"),
+                                                              p.get("url")) if x), under)
+        if p.get("also"):
+            out += _wrap(f"Also found in {p['also']} other passage"
+                         f"{'s' if p['also'] != 1 else ''}; all are on the "
+                         f"contractor's page.", under)
+    if item.get("more"):
+        out.append(f"{bullet}…and {item['more']} more on the contractor's page.")
+    for fact in item.get("facts") or []:
+        out += _wrap(fact, bullet)
+    if item.get("explainer"):
+        out += _wrap(f"What this is: {item['explainer']}", bullet)
     if item.get("coverage"):
-        out.append(f"{INDENT}Not fully checked:")
-        for c in item["coverage"]:
-            out += _wrap(f"• {c}", INDENT + "  ", "  ")
+        out.append(f"{bullet}Not fully checked:")
+        out += [line for c in item["coverage"] for line in _wrap(f"• {c}", under)]
     for label, url in item.get("links") or []:
-        out += _wrap(f"{label}: {url}", INDENT, "  ")
+        out += _wrap(f"{label}: {url}", bullet)
+    if out and out[-1] == f"{INDENT}Details:":
+        out.pop()
     return out
 
 
@@ -338,9 +406,9 @@ def worst(items: list[dict]) -> str:
     return min((i.get("severity", "info") for i in items), key=rank, default="info")
 
 
-INTRO = ("Each flag is a lead to check, not a finding of wrongdoing. Under each one: "
-         "what was found, word for word where there is text, why it counts, the "
-         "document to open, and what to check.")
+INTRO = ("Each flag is a lead to check, not a finding of wrongdoing. Under each one: a "
+         "summary, the action items, then the details — what was found, word for word "
+         "where there is text, what changed, why it counts, and the document to open.")
 
 # What the ratings mean, for a reader who has not met the screen before.
 RATINGS = ("Ratings: CRITICAL and HIGH — strong evidence, worth checking soon; "
@@ -410,22 +478,40 @@ def html_body(name: str, items: list[dict], footer_html: str) -> str:
     return "".join(parts)
 
 
+def _section_html(title: str, body: str) -> str:
+    return ('<div style="margin:8px 0 2px;font-size:12px;font-weight:bold;'
+            f'letter-spacing:.05em;text-transform:uppercase;color:#555">{title}</div>'
+            + body)
+
+
+def _bullets_html(lines: list[str]) -> str:
+    e = html_lib.escape
+    return ('<ul style="margin:0 0 6px;padding-left:18px">'
+            + "".join(f'<li style="margin:3px 0">{e(x)}</li>' for x in lines) + "</ul>")
+
+
 def _details_html(item: dict) -> str:
+    """Under a flag, as HTML: Summary, Action items, then Details."""
     e = html_lib.escape
     out = []
+    summary, actions = summary_of(item), actions_of(item)
+    if summary:
+        out.append(_section_html("Summary", _bullets_html(summary)))
+    if actions:
+        out.append(_section_html("Action items", _bullets_html(actions)))
+    details = []
     if item.get("points"):
-        out.append('<div style="margin:4px 0 2px"><em>What the screen found:</em></div>'
-                   '<ul style="margin:0 0 6px;padding-left:18px">')
+        details.append('<ul style="margin:0 0 6px;padding-left:18px">')
         for p in item["points"]:
             doc = " — ".join(x for x in (e(p.get("document") or ""),
                                          (f'<a href="{e(p["url"])}">{e(p["url"])}</a>'
                                           if p.get("url") else "")) if x)
-            out.append(
+            details.append(
                 '<li style="margin:6px 0">' + _pill(p["severity"]) + f" {e(p['title'])}"
-                + (' <em style="color:#555">— new since the last screen</em>'
-                   if p.get("new") else "")
                 + (f'<div style="color:#333">Found: &ldquo;{e(p["found"])}&rdquo;</div>'
                    if p.get("found") else "")
+                + (f'<div style="color:#333"><strong>What changed:</strong> '
+                   f'{e(p["change"])}</div>' if p.get("change") else "")
                 + (f'<div style="color:#555">Why it counts: {e(p["why"])}</div>'
                    if p.get("why") else "")
                 + (f'<div style="font-size:13px">Document: {doc}</div>' if doc else "")
@@ -433,30 +519,22 @@ def _details_html(item: dict) -> str:
                    f'other passage{"s" if p["also"] != 1 else ""}; all are on the '
                    "contractor's page.</div>" if p.get("also") else "")
                 + "</li>")
-        out.append("</ul>")
-        if item.get("more"):
-            out.append(f'<div style="color:#555">…and {item["more"]} more on the '
+        details.append("</ul>")
+    if item.get("more"):
+        details.append(f'<div style="color:#555">…and {item["more"]} more on the '
                        "contractor's page.</div>")
-    if item.get("detail"):
-        out.append(f"<div>{e(item['detail'])}</div>")
     for fact in item.get("facts") or []:
-        out.append(f"<div>{e(fact)}</div>")
+        details.append(f"<div>{e(fact)}</div>")
     if item.get("explainer"):
-        out.append(f'<div style="color:#555;font-size:13.5px"><em>What this is:</em> '
-                   f"{e(item['explainer'])}</div>")
-    if item.get("where"):
-        out.append(f'<div style="font-size:13.5px"><em>Where to look:</em> '
-                   f"{e(item['where'])}</div>")
-    if item.get("checks"):
-        out.append('<div style="margin-top:4px;font-size:13.5px"><em>What to check:'
-                   '</em><ul style="margin:0;padding-left:18px">'
-                   + "".join(f"<li>{e(c)}</li>" for c in item["checks"]) + "</ul></div>")
+        details.append(f'<div style="color:#555;font-size:13.5px"><em>What this is:</em> '
+                       f"{e(item['explainer'])}</div>")
     if item.get("coverage"):
-        out.append('<div style="margin-top:4px;font-size:13.5px"><em>Not fully checked:'
-                   '</em><ul style="margin:0;padding-left:18px">'
-                   + "".join(f"<li>{e(c)}</li>" for c in item["coverage"]) + "</ul></div>")
+        details.append('<div style="margin-top:4px;font-size:13.5px"><em>Not fully '
+                       'checked:</em>' + _bullets_html(item["coverage"]) + "</div>")
     links = " · ".join(f'<a href="{e(url)}">{e(label)}</a>'
                        for label, url in item.get("links") or [])
     if links:
-        out.append(f'<div style="font-size:13.5px;margin-top:4px">{links}</div>')
+        details.append(f'<div style="font-size:13.5px;margin-top:4px">{links}</div>')
+    if details:
+        out.append(_section_html("Details", "".join(details)))
     return "".join(out)

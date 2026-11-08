@@ -150,7 +150,8 @@ def render_text(finding: Finding, run_id: str = "") -> str:
         parts.append(f"WHAT CHANGED SINCE THE LAST SCREEN ({len(new)} new item"
                      f"{'s' if len(new) != 1 else ''})")
         for s in new[:5]:
-            parts.append(f"  - {s.title} ({s.source})")
+            parts.append(f"  - {flags.readable(s.title)} ({flags.source_label(s.to_dict())})"
+                         + (f": {s.change}" if s.change else ""))
         parts.append("")
 
     # --- findings by category -------------------------------------------

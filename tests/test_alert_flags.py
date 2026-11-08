@@ -72,11 +72,15 @@ def test_a_flag_is_one_line_with_the_evidence_and_sources_under_it(store):
     body = delivery["body_text"]
     assert delivery["subject"] == 'FOCI-Screener [HIGH]: 1 flag for "Harborlight watch"'
     assert re.search(r"^\[HIGH\] FLAG 1: ACME DYNAMICS LLC — Russia nexus in an SEC filing, "
-                     r"and 1 more finding: sanctions or exclusions \(SEC EDGAR, Treasury SDN "
-                     r"list\)$", body, re.M)
+                     r"and 1 more finding: sanctions and export lists \(SEC EDGAR, "
+                     r"Treasury SDN list\)$", body, re.M)
     lines = body.splitlines()
     under = lines[next(i for i, x in enumerate(lines) if x.startswith("[HIGH] FLAG 1")):]
-    assert under[1] == "     What the screen found:", "the detail sits five spaces in"
+    sections = [x.strip() for x in under if x.startswith("     ") and x.strip().endswith(":")
+                and not x.startswith("      ")]
+    assert sections[:3] == ["Summary:", "Action items:", "Details:"], \
+        "a summary, then what to do, then the detail, five spaces in"
+    assert "       • 2 findings: 2 high." in body
     assert '         Found: "the Company sold 40% of its shares to a Moscow fund"' in body
     assert "Why it counts: Why the rule counts this." in body
     assert "1 award looked at, $2.5M in all, from Department of the Air Force." in body

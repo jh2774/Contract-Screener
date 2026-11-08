@@ -125,6 +125,20 @@ FURTHER_ASSURANCES_RX = re.compile(
     r"Purchasers?|Investors?) may (?:at any time |from time to time )?(?:reasonably )?"
     r"(?:request|require)\b", re.I)
 
+# Clauses every credit agreement carries that name insolvency, liquidation or
+# European countries without saying anything about the borrower: the EU
+# "bail-in" clause about failing banks ("EEA Member Country means … Iceland,
+# Liechtenstein and Norway"), and the enforceability exception in every legal
+# opinion ("may be limited by applicable bankruptcy, insolvency … laws"). Both
+# were raised on Spire Global and Momentus as distress, and a country named.
+BOILERPLATE_RX = re.compile(
+    r"\bfailing (?:banks|institutions)\b|\bbail-?in\b|\bwrite-?down and conversion "
+    r"powers?\b|\bEEA (?:Member Country|Financial Institution|Resolution Authority)\b"
+    r"|\bresolution authority\b"
+    r"|other than through liquidation,? administration or other insolvency proceedings"
+    r"|enforceab\w+[^.;]{0,80}?(?:may be|is|are|be) (?:limited|subject) (?:by|to) "
+    r"(?:applicable )?bankruptcy", re.I)
+
 # Words that place an agreement in the world rather than in a definition: one
 # attached, dated, entered into or granted. "The IP Collateral as defined in the
 # Intellectual Property Security Agreement attached hereto as Exhibit E" is a
@@ -160,6 +174,10 @@ def _evidence_weight(doc: Document, snippet: str,
         caveats.append(
             "is one item in a list of what would count as a default, which every loan "
             "agreement has, not something that has happened")
+    if BOILERPLATE_RX.search(snippet):
+        weight *= 0.25
+        caveats.append("is standard credit-agreement wording (an EU bail-in clause or an "
+                       "enforceability exception) that says nothing about this company")
     if FURTHER_ASSURANCES_RX.search(snippet):
         weight *= 0.3
         caveats.append("is standard 'further assurances' wording, found in nearly every "
@@ -900,6 +918,7 @@ def evaluate_documents(docs: list[tuple[Document, Change | None]],
             is_new = False
         ctx = RuleContext(entity=ctx_entity, contracts=contracts, is_new=is_new,
                           source_url=doc.url)
+        change_note = _change_note(doc, change)
         for rule in DOCUMENT_RULES:
             try:
                 fired = rule(scoped, ctx)
@@ -910,8 +929,24 @@ def evaluate_documents(docs: list[tuple[Document, Change | None]],
             # ten chances to forget it.
             for signal in fired:
                 signal.document_key = doc.key
+                signal.change = change_note
             signals.extend(fired)
     return signals
+
+
+def _change_note(doc: Document, change: Change | None) -> str:
+    """What changed to put this document in front of the rules, in words."""
+    if change is None:
+        return ""
+    if change.kind == "modified" and change.added_text.strip():
+        when = (change.previous_seen_at or "")[:10]
+        return ("Text added to this document since it was last read"
+                + (f" on {when}" if when else "") + "; the evidence is in the new text.")
+    if change.kind == "new":
+        filed = (doc.published or "")[:10]
+        return ("A document first seen in this screen"
+                + (f", filed {filed}" if filed else "") + ".")
+    return ""
 
 
 def evaluate_contracts(contracts: list[Contract], entity: Entity) -> list[Signal]:
@@ -929,6 +964,13 @@ def _jurisdiction_of(value: str) -> str:
         return name
     hits = lex.find_jurisdictions(value or "")
     return hits[0][0] if hits else ""
+
+
+def _record_change(ch: dict, piid: str) -> str:
+    """An award record's change in words: which field, from what, to what."""
+    label = ch.get("label") or (ch.get("field") or "").replace("_", " ")
+    old, new = ch.get("old") or "blank", ch.get("new") or "blank"
+    return f"On award {piid}, the {label} was \u201c{old}\u201d and is now \u201c{new}\u201d."
 
 
 def evaluate_contract_changes(changes: list[dict], entity: Entity,
@@ -953,6 +995,7 @@ def evaluate_contract_changes(changes: list[dict], entity: Entity,
         field, old, new = ch.get("field"), ch.get("old", ""), ch.get("new", "")
         piid = ch.get("piid") or ch.get("contract_key") or ""
         url = contracts[0].usaspending_url if contracts else ""
+        before = len(out)
 
         # A novation shows up as the UEI and the entity key moving together.
         # They are the same event, so it is reported once.
@@ -1013,6 +1056,8 @@ def evaluate_contract_changes(changes: list[dict], entity: Entity,
                 evidence=f"foreign_owned: {old or '0'} -> 1 on {piid}",
                 source="fpds", source_url=url, is_new=True))
 
+        for signal in out[before:]:
+            signal.change = signal.change or _record_change(ch, piid)
     return out
 
 

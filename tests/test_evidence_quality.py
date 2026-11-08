@@ -310,5 +310,5 @@ def test_the_email_says_what_to_check_and_what_ratings_mean():
     item = {**flags.notice_parts({"entity_name": "ACME LLC"}, finding, {}, ""),
             "severity": "high"}
     text = flags.text_body("Watch", [item], "footer")
-    assert "     What to check:\n       • Confirm that Government data" in text
+    assert "     Action items:\n       • Confirm that Government data" in text
     assert "Ratings: CRITICAL and HIGH" in text

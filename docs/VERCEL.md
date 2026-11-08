@@ -352,26 +352,46 @@ To close the site again, remove `FOCI_PUBLIC` and redeploy: every page then need
 
 ## What the alert emails look like
 
-Each email lists its flags first, most serious first, one line each, then sets each out:
+Each email lists its flags first, most serious first, one line each, then sets each out in
+the same order every time — a **summary**, the **action items**, then the **details**:
 
 ```
-[CRITICAL] FLAG 1: BEACON INDUSTRIES, INC. — Contractor is excluded from federal awards (SAM.gov exclusions)
-     What the screen found:
-       • [CRITICAL] Contractor is excluded from federal awards
-         Found: "SAM.gov exclusion record … Excluding Agency: USAF …"
-         Why it counts: SAM.gov's exclusion list matches this contractor by UEI …
-         Document: https://sam.gov/…
-     2 awards looked at, $1.9M in all, from Department of the Air Force.
-     Not fully checked:
-       • USPTO patent liens: not checked: the site has no USPTO key or imported patent dataset
-     Open the contractor in FOCI-Screener: https://contractscreener.com/#/entity/…
+[HIGH] FLAG 1: MOMENTUS SPACE LLC — 8-K Item 3.02: Unregistered Sales of Equity Securities, and 3 more findings: IP pledged as collateral, 8-K filings, IP transfer or distress (SEC EDGAR)
+     Summary:
+       • 4 findings: 2 medium, 2 low.
+       • What changed: this is the first screen of this contractor, so everything below is what it found.
+       • 10 awards looked at, $11.6M in all, from Department of the Air Force, Missile Defense Agency, …
+       • SEC filings read: those of Momentus Inc., its parent, which names Momentus Space in its 8-K filed 2021-08-18.
+     Action items:
+       • Confirm the contractor's current ownership chain in SAM.gov …
+       • Confirm that Government data and software rights asserted under the award survive any security interest …
+     Details:
+       • [MEDIUM] IP security agreement found in an exhibit (EX-10.3) to a Form 8-K filed 2025-09-29
+         Found: "… the recordation of said Intellectual Property Security Agreement …"
+         What changed: Text added to this document since it was last read on …   (on later screens)
+         Why it counts: …
+         Document: … https://www.sec.gov/…
+       Not fully checked:
+         • USPTO patent liens: not checked: the site has no USPTO key or imported patent dataset
+       Open the contractor in FOCI-Screener: https://contractscreener.com/#/entity/…
 ```
+
+The summary says **what changed**: on a contractor's first screen, that everything is what it
+found; after that, which findings are new since the last screen. Under each finding, "What
+changed" says how: text added to a document since it was last read (and when), a document
+first seen, or an award record moving ("On award FA…, the country of incorporation was "USA"
+and is now "CHN""). A change to a Form ADV or Form D says what changed in its own line.
 
 The rating is the screen's own, CRITICAL to LOW. A change to a filing that the screen does not
 rate itself (a new Form ADV fund, a Form D) is rated from how much it matters for foreign
 ownership; one of little weight, such as "filed an updated Form ADV", is an **UPDATE**, marked
 INFO. "Not fully checked" lists every source that could not be read for that contractor, so a
 clean result is never confused with an unread one; the contractor's page has the same list.
+
+A contractor whose awards go to a subsidiary is screened on its parent's SEC filings when the
+award record names a parent that is a registrant, or when a registrant with the same
+distinctive name ("Momentus Inc." for "Momentus Space LLC") names the subsidiary in its own
+filings; the summary says whose filings were read.
 
 ## Watching a whole office or agency (AFWERX, AFRL)
 

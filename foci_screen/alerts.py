@@ -238,10 +238,11 @@ def formd_item(change: dict, base_url: str = "", entity_key: str = "") -> dict:
 
 
 def notice_item(notice: dict, base_url: str, finding: dict | None = None,
-                titles: dict[str, str] | None = None) -> dict:
+                titles: dict[str, str] | None = None, first_screen: bool = False) -> dict:
     """A contractor the screen flagged: what it found, each piece of evidence
     with its source and why it counts, the awards, and what was not checked."""
-    parts = flags.notice_parts(notice, finding, titles or {}, base_url)
+    parts = flags.notice_parts(notice, finding, titles or {}, base_url,
+                               first_screen=first_screen)
     severity = (notice.get("severity") or "medium").lower()
     return {
         "item_id": f"notice:{notice['notice_id']}",
@@ -350,7 +351,9 @@ def flagged_item(store, notice: dict, base_url: str) -> dict:
     finding = store.finding_for_notice(notice)
     keys = [s.get("document_key") for s in (finding or {}).get("signals") or []
             if s.get("document_key")]
-    return notice_item(notice, base_url, finding, store.document_titles(keys))
+    first = len(store.entity_history(notice.get("entity_key") or "", limit=2)) <= 1
+    return notice_item(notice, base_url, finding, store.document_titles(keys),
+                       first_screen=first)
 
 
 def fund_watches(store, entities: list[str]) -> list[dict]:

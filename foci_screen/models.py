@@ -155,6 +155,9 @@ class Entity(Serialisable):
     countries: list[str] = field(default_factory=list)
     contracts: list[str] = field(default_factory=list)
     aliases: list[str] = field(default_factory=list)
+    # Whose SEC filings were read, where that is not plainly this company:
+    # "the filings of Momentus Inc., which names Momentus Space in its 10-K".
+    sec_note: str = ""
 
     def key(self) -> str:
         return (self.uei or self.name).upper().strip()
@@ -217,6 +220,9 @@ class Signal(Serialisable):
     # Which stored document produced this, so a reviewer can open the diff that
     # contains the matched text rather than pairing the two up by eye.
     document_key: str = ""
+    # What changed to produce it, where something did: text added to a document
+    # since it was last read, a document first seen, an award record moving.
+    change: str = ""
 
     def severity_rank(self) -> int:
         return SEVERITY_ORDER.index(self.severity) if self.severity in SEVERITY_ORDER else 0

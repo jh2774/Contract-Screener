@@ -80,6 +80,7 @@ class EdgarConnector:
     def __init__(self, http) -> None:
         self.http = http
         self._tickers: dict | None = None
+        self._by_core: dict[str, list[tuple[str, str]]] | None = None
 
     # ------------------------------------------------------------ resolution
     def _load_tickers(self) -> dict:
@@ -119,6 +120,47 @@ class EdgarConnector:
         # Returned even when rejected, so the review queue can show how close
         # the nearest registrant was rather than only that nothing matched.
         return "", best[2], round(best[0], 4)
+
+    def registrants_named_like(self, company_name: str) -> list[tuple[str, str]]:
+        """[(CIK10, title)] of registrants with the same distinctive name —
+        "Momentus Inc." for "MOMENTUS SPACE LLC" — whatever their generic words.
+        Candidates only: `names_subsidiary` decides."""
+        from .screening_lists import compare, key_of
+        if self._by_core is None:
+            self._by_core = {}
+            for row in self._load_tickers().values():
+                title = row.get("title") or ""
+                core = key_of(title).core_text
+                if core:
+                    self._by_core.setdefault(core, []).append(
+                        (str(row.get("cik_str") or "").zfill(10), title))
+        want = key_of(company_name)
+        if len(want.core_text) < 4:
+            return []
+        found: dict[str, str] = {}
+        for cik, title in self._by_core.get(want.core_text, []):
+            if compare(want, key_of(title)) in ("exact", "core"):
+                found.setdefault(cik, title)
+        return list(found.items())[:3]
+
+    def names_subsidiary(self, cik: str, company_name: str) -> str:
+        """The filing in which this registrant names `company_name` (less its
+        legal form), as "10-K filed 2026-03-31", or "". The registrant naming
+        the awardee in its own filings is what ties the two: a company with a
+        similar name that is no relation does not appear there."""
+        from .screening_lists import LEGAL_FORMS
+        words = [w for w in re.sub(r"[^A-Za-z0-9& ]", " ", company_name or "").split()
+                 if w.lower() not in LEGAL_FORMS]
+        phrase = " ".join(words)
+        if not cik or len(phrase) < 4:
+            return ""
+        resp = self.http.get(FTS, params={"q": f'"{phrase}"', "ciks": cik})
+        for h in ((resp.get("json") or {}).get("hits") or {}).get("hits") or []:
+            src = h.get("_source") or {}
+            if cik.zfill(10) in {str(c).zfill(10) for c in (src.get("ciks") or [])}:
+                form, filed = src.get("form") or "filing", src.get("file_date") or ""
+                return f"{form} filed {filed}".strip()
+        return ""
 
     # -------------------------------------------------------------- filings
     def recent_filings(self, cik: str, limit: int = 25) -> list[Document]:
@@ -205,7 +247,10 @@ class EdgarConnector:
                 # Marked seen even at 0%, so an older filing from before the
                 # holder sold down cannot bring it back.
                 seen.add(name_key)
-                if h["percent"] == 0.0:
+                # Under 5%: the holder has filed to say it is no longer a 5%
+                # holder (Momentus's Cayman fund reported 4.43%). 0% is the
+                # usual way of saying it; any figure under 5 means the same.
+                if h["percent"] is not None and h["percent"] < 5.0:
                     continue
                 pct = "" if h["percent"] is None else f", {h['percent']:g}% of the class"
                 # Codes and filed values only. The place of organisation is

@@ -585,7 +585,7 @@ class Screener:
                       opts: ScreenOptions) -> Entity:
         first = contracts[0]
         entity_key = (first.recipient_uei or name).upper().strip()
-        cik, matched = self._resolve_identity(entity_key, name, first)
+        cik, matched, note = self._identity(entity_key, name, first)
         domain = opts.domains.get(name) or opts.domains.get(name.upper(), "")
         countries = sorted({c.recipient_country for c in contracts if c.recipient_country}
                            | {c.country_of_incorporation for c in contracts
@@ -595,13 +595,20 @@ class Screener:
             cage=next((c.cage_code for c in contracts if c.cage_code), ""),
             parent_name=first.parent_recipient_name,
             parent_uei=first.parent_recipient_uei,
-            cik=cik, aliases=[matched] if matched else [],
+            cik=cik, aliases=[matched] if matched else [], sec_note=note,
             domains=[domain] if domain else [],
             countries=countries,
             contracts=[c.piid or c.award_id for c in contracts])
 
     def _resolve_identity(self, entity_key: str, name: str,
                           first: Contract) -> tuple[str, str]:
+        cik, matched, _ = self._identity(entity_key, name, first)
+        return cik, matched
+
+    def _identity(self, entity_key: str, name: str,
+                  first: Contract) -> tuple[str, str, str]:
+        """(CIK, registrant's title, a note on whose filings these are when
+        that is not plainly this contractor)."""
         """Which SEC registrant this contractor is, preferring a human answer.
 
         A wrong CIK is the failure this project has already made once: EDGAR
@@ -613,19 +620,55 @@ class Screener:
         """
         link = self.store.get_entity_link(entity_key)
         if link and link["status"] == "confirmed":
-            return link["cik"] or "", link["matched_title"] or ""
+            return link["cik"] or "", link["matched_title"] or "", ""
         if link and link["status"] == "rejected":
             # Someone looked and said this contractor is not that registrant.
             # Re-deciding it by similarity would reintroduce the misattribution
             # they just removed.
-            return "", ""
+            return "", "", ""
 
-        cik, matched, score = self.edgar.resolve_cik_scored(
-            first.parent_recipient_name or name)
+        # The parent the award record names, then the awardee itself. The
+        # parent can be out of date — Spire Global's awards still name the SPAC
+        # it merged with — and giving up on it left the awardee's own name,
+        # which matched, untried.
+        names = list(dict.fromkeys(n for n in (first.parent_recipient_name, name) if n))
+        cik, matched, score = "", "", 0.0
+        for candidate in names:
+            got = self.edgar.resolve_cik_scored(candidate)
+            if got[0]:
+                cik, matched, score = got
+                break
+            if got[2] >= score:
+                matched, score = got[1], got[2]
+        note = ""
+        if not cik:
+            cik, matched, score, note = self._parent_by_filings(names, matched, score)
+        elif _plain(matched) != _plain(name):
+            note = f"SEC filings read: those of {matched.rstrip('.')}."
         self.store.record_auto_link(
             entity_key, entity_name=name, uei=first.recipient_uei, cik=cik,
             matched_title=matched, confidence=score)
-        return cik, matched if cik else ""
+        return cik, matched if cik else "", note
+
+    def _parent_by_filings(self, names: list[str], matched: str,
+                           score: float) -> tuple[str, str, float, str]:
+        """A subsidiary whose name is not close enough to its public parent's
+        ("MOMENTUS SPACE LLC", "Momentus Inc."): a registrant with the same
+        distinctive name that names the awardee in its own filings. Both, or
+        nothing — a similar name alone is how the wrong company's exhibits get
+        attached to a contractor."""
+        like = getattr(self.edgar, "registrants_named_like", None)
+        names_it = getattr(self.edgar, "names_subsidiary", None)
+        if like is None or names_it is None:
+            return "", matched, score, ""
+        for candidate in names:
+            for cik, title in like(candidate):
+                evidence = names_it(cik, candidate)
+                if evidence:
+                    return (cik, title, score,
+                            f"SEC filings read: those of {title}, its parent, which names "
+                            f"{_plain(candidate).title()} in its {evidence}.")
+        return "", matched, score, ""
 
     # ------------------------------------------------------------ evidence
     def _gather(self, entity: Entity, opts: ScreenOptions,
@@ -846,6 +889,7 @@ class Screener:
             for s in signals:
                 if s.severity not in ("critical",):
                     s.is_new = False
+                    s.change = ""
 
         finding = engine.build_finding(entity, contracts, signals, run_id=run_id)
         finding.coverage = coverage
@@ -872,6 +916,13 @@ class Screener:
                                           getattr(self, "_watchlist_id", ""))
             self._cached_policy = cached
         return cached
+
+
+def _plain(name: str) -> str:
+    """A name with case, punctuation and legal form set aside, to tell whether
+    a registrant's title is the awardee's own name."""
+    from .connectors.screening_lists import tokens
+    return " ".join(tokens(name))
 
 
 def contract_from_row(row: dict) -> Contract:
