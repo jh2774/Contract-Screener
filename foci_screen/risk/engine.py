@@ -1283,10 +1283,10 @@ def correlate(signals: list[Signal], contracts: list[Contract]) -> list[Signal]:
         ip_clauses.extend(x for x in c.ip_clause_hits if x not in ip_clauses)
     score = round((worst.score + worst_ip.score) * 0.9, 2)
     rationale = (
-        f"Each finding is a question on its own. Together they describe a way "
-        f"technology developed under Government contracts could come under foreign "
-        f"control (through a foreclosure, a sale or a change of control) without a "
-        f"novation or FOCI review ever reaching the contracting officer.")
+        "Each finding is a question on its own. Together they describe a way "
+        "technology developed under Government contracts could come under foreign "
+        "control (through a foreclosure, a sale or a change of control) without a "
+        "novation or FOCI review ever reaching the contracting officer.")
     if ip_clauses:
         rationale += (f" Affected awards cite {'; '.join(ip_clauses[:3])}.")
     # What the two findings are, a sentence each: the first sentence of each

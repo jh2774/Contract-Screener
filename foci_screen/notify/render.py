@@ -452,7 +452,7 @@ def notice_html(body: str) -> str:
 
 
 _FIELD_LINE = re.compile(r"^ {5}(" + "|".join(re.escape(x) for x in LABELS) + r")\s*(.*)$")
-_CONTINUED = re.compile(r"^ {%d}(\S.*)$" % (len(FIELD) + LABEL_WIDTH))
+_CONTINUED = re.compile("^ {" + str(len(FIELD) + LABEL_WIDTH) + r"}(\S.*)$")
 _BULLET = re.compile(r"^( *)([-*•]) +(\S.*)$")
 _CELL = "vertical-align:top;padding:0"
 # A link longer than a phone is wide breaks instead of widening the page.
