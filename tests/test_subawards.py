@@ -171,7 +171,7 @@ def _subaward_finding():
 def test_notice_explains_that_the_company_is_a_subcontractor():
     """The recipient holds no contract with this company. A notice that implies
     otherwise is wrong in the first sentence."""
-    text = render.render_text(_subaward_finding())
+    text = "\n".join(render.unwrap(render.render_text(_subaward_finding())))
 
     assert "SUBCONTRACTOR" in text
     assert "NORTHROP GRUMMAN SYSTEMS CORPORATION" in text
@@ -180,7 +180,7 @@ def test_notice_explains_that_the_company_is_a_subcontractor():
 
 
 def test_notice_does_not_present_the_subaward_value_as_an_obligation():
-    text = render.render_text(_subaward_finding())
+    text = "\n".join(render.unwrap(render.render_text(_subaward_finding())))
     assert "self-reported by the prime; not an obligated amount" in text
 
 

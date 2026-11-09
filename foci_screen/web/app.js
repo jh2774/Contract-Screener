@@ -40,12 +40,25 @@ const noticeLink = (escaped) =>
       + url.slice(clean.length);
   });
 const NOTICE_FIELDS = ["Why flagged:", "Details:", "Source text:", "Reference:", "Basis:"];
-// Each line its own block, indented as written, and a line that wraps hangs
-// under its own column: a value under its label, a flag's title after its
-// number. In the page's monospace font a character is 1ch, so the spaces in
-// the text and the indent agree.
+// The text's own wrapping undone first (render.py unwrap): a line the text
+// wrapped ends in a space and runs on into the next. Then each line is its
+// own block, indented as written, and a line that wraps hangs under its own
+// column: a value under its label, a flag's title after its number. In the
+// page's monospace font a character is 1ch, so the spaces in the text and the
+// indent agree.
+function unwrapNotice(text) {
+  const out = [];
+  let joining = false;
+  for (const line of String(text ?? "").replace(/\r\n/g, "\n").split("\n")) {
+    if (joining && line.trim()) out[out.length - 1] = out[out.length - 1].trimEnd() + " " + line.trim();
+    else out.push(line);
+    joining = Boolean(line.trim()) && line.endsWith(" ");
+  }
+  return out;
+}
+
 function noticeBodyHtml(text) {
-  return String(text ?? "").split("\n").map((raw) => {
+  return unwrapNotice(text).map((raw) => {
     const lead = raw.length - raw.trimStart().length;
     const line = raw.trimStart();
     const block = (html, hang = 0) =>
@@ -62,7 +75,8 @@ function noticeBodyHtml(text) {
     if (raw.includes(" ") && /^[A-Z][A-Z0-9 ,/&'-]*[A-Z](?:\s+\(.*\))?$/.test(raw)) {
       return block(`<strong>${esc(line)}</strong>`);
     }
-    return block(noticeLink(esc(line)), /^[-*•] /.test(line) ? 2 : 0);
+    const mark = line.match(/^[-*•] +/);
+    return block(noticeLink(esc(line)), mark ? mark[0].length : 0);
   }).join("");
 }
 
@@ -3832,7 +3846,7 @@ function deliveryRows(deliveries) {
         ${esc(d.subject)} <span class="muted">· ${esc(day(d.created_at))}
         · to ${esc(d.recipients.join(", "))}</span></summary>
       ${d.detail ? `<p class="muted" style="font-size:12px">${esc(d.detail)}</p>` : ""}
-      <div class="notice-body" style="font-size:12.5px">${esc(d.body_text)}</div>
+      <div class="notice-body" style="font-size:12.5px">${noticeBodyHtml(d.body_text)}</div>
     </details>`).join("");
 }
 
@@ -4730,12 +4744,15 @@ async function viewScreening(notes) {
       once</strong>: after that it has been said, and a rejected notice counts, so
       a reviewer's "no" is not overruled by the next screen.</p>
 
-      <label class="field">Notify for findings at or above
+      <label class="field">Notify when a flag is rated at or above
         <select id="notice-severity">
           ${cat.notice_severities.map((s) =>
             `<option value="${s}" ${s === p.notice_min_severity ? "selected" : ""}>${s}</option>`).join("")}
         </select>
       </label>
+      <p class="muted">At least one flag must reach it on its own. Lower-rated
+      flags that add up to it rank a contractor higher on the site but do not
+      raise a notice.</p>
 
       <h3 style="margin-top:14px">When</h3>
       <div class="checks">

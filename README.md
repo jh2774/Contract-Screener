@@ -323,16 +323,20 @@ cognisant KO can redirect it.
 ### What a notice says about each flag
 
 ```
-  1. [MEDIUM] Beneficial owner of the contractor organised in Bermuda
-     Why flagged: Invesco Ltd., organised in Bermuda, reports owning 10.1% of a class of
-                  shares in Amentum Holdings, Inc. (Schedule 13G/A filed 2026-05-07). Its
-                  Schedule 13G certifies a passive investment.
-     Details:     Why it matters, what could follow, and any reason the evidence was
-                  weighed down.
+  6. [LOW] Beneficial owner of the contractor organised in Bermuda
+     Why flagged: Invesco Ltd., organised in Bermuda, reports owning 10.1%
+                  of a class of shares in Amentum Holdings, Inc. (Schedule
+                  13G/A filed 2026-05-07). Its Schedule 13G certifies a
+                  passive investment.
+     Details:     Why it matters, what could follow, and any reason the
+                  evidence was weighed down.
      Source text: "the passage, word for word"
      Reference:   the document to open
-     Basis:       Regulation: 32 CFR 117.11 (…) https://www.ecfr.gov/current/title-32/section-117.11
-                  Screen rule: FOCI-OWNER-01 (FOCI-Screener Rules page), which fires when …
+     Basis:       Regulation: 32 CFR 117.11 (foreign ownership, control or
+                  influence of a cleared contractor)
+                  https://www.ecfr.gov/current/title-32/section-117.11
+                  Screen rule: FOCI-OWNER-01 (FOCI-Screener Rules page),
+                  which fires when …
 ```
 
 **Why flagged** is what was found, in a sentence or two, written by the rule that found it
@@ -344,6 +348,12 @@ page shows too. A regulation is cited as what makes the finding matter, not as a
 the screen cannot know, for one, whether a contractor has already told DCSA about a foreign
 owner. A line near the end says which setting on the Screening page raised the notice. In the
 HTML copy the flag headings and labels are bold.
+
+The text is wrapped at 76 characters, and a wrapped line starts under the first word of its
+own value, bullet or title, never back at the margin. A line that wraps ends in a space; the
+HTML copy and the site join such lines up again (`render.unwrap`) and lay each value, bullet
+and title out as a table cell, so on a phone a value still wraps within its own column. A line
+break a reviewer types is kept as typed.
 
 ---
 
@@ -1144,7 +1154,11 @@ it builds no history either. Individual rules and their weights stay on the **Ru
 which is the finer layer underneath.
 
 **What raises a notice.** A severity threshold (low to critical — not "info", since a notice
-about something scored as informational has nothing in it to act on); which categories may
+about something scored as informational has nothing in it to act on), which at least one flag
+must reach on its own: lower-rated flags that corroborate each other lift a finding one band
+for ranking, but do not write to a contracting officer (Amentum's MEDIUM was five LOW flags
+about one credit facility and a passive shareholder), and a flag notified before does not carry
+new, lower-rated evidence with it; which categories may
 raise one; whether a contractor's first screen notifies or is a silent baseline; and events to
 **always** be told about regardless of the threshold — a novation, a change of registered
 country, a new foreign-ownership certification, a sanctions match, a new legal or financial

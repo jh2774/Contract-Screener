@@ -185,7 +185,10 @@ def month_range(month: str) -> tuple[str, str]:
 #   5  8 Nov 2026: a passive (Schedule 13G) holding no longer makes half of a
 #      compound flag; a contractor's first screen no longer scored as if every
 #      document were news; a credit agreement's "Bankruptcy Event" definition
-#      weighed as one; every flag says what was found, in a sentence or two
+#      weighed as one; every flag says what was found, in a sentence or two.
+#      9 Nov, not yet deployed: a finding never rated below its worst flag
+#      (a sanctions match rated by the match); a contractor that screened
+#      clean before is not on its first screen again
 # Once a version is deployed, a further change takes the next number.
 RULES_VERSION = 5
 

@@ -272,6 +272,8 @@ class NoticeDecision:
     raise_notice: bool
     reason: str
     signal_ids: list[str] = field(default_factory=list)
+    # How many of the flags it reports are rated at the threshold on their own.
+    strong: int = 0
 
 
 def _attr(signal, name: str, default=None):
@@ -303,18 +305,26 @@ def _at_least(severity: str, floor: str) -> bool:
         return False
 
 
-def setting_note(policy: ScreeningPolicy, severity: str, reason: str) -> str:
+def setting_note(policy: ScreeningPolicy, severity: str, reason: str,
+                 strong: int = 0) -> str:
     """Which of the site's settings raised a notice, in words, for the notice
-    itself: the reader can find the same setting on the Screening page."""
+    itself: the reader can find the same setting on the Screening page.
+    `strong`: how many flags in it are rated at the threshold on their own."""
     if reason.startswith("Always notify"):
         return (f"{reason} This is the “Always notify” setting under “What "
                 f"raises a notice” on FOCI-Screener's Screening page.")
     when = ("each piece of evidence once, when it is first found"
             if policy.notice_mode == "first_seen"
             else "only evidence that is new since the previous screen")
-    return (f"The finding is rated {severity.upper()}. FOCI-Screener's Screening page "
-            f"(“What raises a notice”) is set to raise a notice for findings "
-            f"rated {policy.notice_min_severity.upper()} or above, {when}.")
+    floor = policy.notice_min_severity.upper()
+    flagged = ""
+    if strong:
+        flagged = (f", and {'one flag' if strong == 1 else f'{strong} flags'} in it "
+                   f"{'is' if strong == 1 else 'are'} rated {floor} or above on "
+                   f"{'its' if strong == 1 else 'their'} own")
+    return (f"The finding is rated {severity.upper()}{flagged}. FOCI-Screener's "
+            f"Screening page (“What raises a notice”) is set to raise a notice when "
+            f"at least one flag is rated {floor} or above, {when}.")
 
 
 def decide_notice(severity: str, signals: list, policy: ScreeningPolicy,
@@ -361,9 +371,26 @@ def decide_notice(severity: str, signals: list, policy: ScreeningPolicy,
         return NoticeDecision(False, "The new evidence is in categories that are "
                                      "screened but set not to raise notices.")
 
+    # The threshold is met by a flag, not by a sum. Lower-rated flags can lift a
+    # finding one band when they corroborate each other (engine.build_finding),
+    # which is right for ranking the queue but not for writing to a contracting
+    # officer: Amentum's MEDIUM notice was five LOW flags about one credit
+    # facility and one passive shareholder. And the flag must be among what the
+    # notice would report, so a MEDIUM said last month does not carry this
+    # month's LOW news to the officer.
+    floor = policy.notice_min_severity
+    strong = [s for s in qualifying if _at_least(_attr(s, "severity") or "info", floor)]
+    if not strong:
+        if not any(_at_least(_attr(s, "severity") or "info", floor) for s in signals):
+            return NoticeDecision(False, f"No flag is rated {floor} or above on its "
+                                         f"own: the finding is {severity} only because "
+                                         f"lower-rated flags add up.")
+        return NoticeDecision(False, f"The evidence a notice would report is rated "
+                                     f"below {floor}.")
+
     rules = sorted({_attr(s, "rule_id") for s in qualifying})
     kind = "new since the last screen" if policy.notice_mode == "changes_only" \
         else "not previously notified"
     return NoticeDecision(
         True, f"A {severity} finding with evidence {kind}: {', '.join(rules)}.",
-        [_signal_id(s) for s in qualifying])
+        [_signal_id(s) for s in qualifying], strong=len(strong))

@@ -191,6 +191,42 @@ def test_a_screen_applies_the_tenant_settings(tmp_path):
         store.close()
 
 
+def test_a_contractor_that_screened_clean_is_not_on_its_first_screen_again(tmp_path):
+    """Asked by earlier findings, a contractor that had always screened clean
+    was on its first screen every time: a new 13D from a Cayman holder was
+    scored as baseline and marked as nothing new, which under "changes only"
+    raises no notice."""
+    from foci_screen.models import Document
+    from foci_screen.pipeline import Screener, ScreenOptions
+
+    entity = Entity(name="ACME", uei="U1")
+    contracts = [Contract(award_id="N1", piid="N1", recipient_name="ACME")]
+    holding = Document(
+        source="sec_edgar", key="13dg:1:HARBOUR", title="13D",
+        url="https://www.sec.gov/Archives/edgar/data/1/0001/",
+        text="Form SCHEDULE 13D filed 2026-11-01 reports Harbour Peak Ltd. as a "
+             "beneficial owner, 12.5% of the class. Place of organisation (EDGAR code): E9.",
+        published="2026-11-01", doc_type="SCHEDULE 13D",
+        meta={"ownership": True, "form": "SCHEDULE 13D", "holder": "Harbour Peak Ltd.",
+              "percent": 12.5, "place_code": "E9", "company": "ACME"})
+    store = Store(str(tmp_path / "p.db"), tenant_id="acme")
+    screener = Screener.__new__(Screener)
+    screener.store = store
+    opts = ScreenOptions(agency="DoD", min_severity="info")
+    try:
+        screener._gather = lambda *a, **k: []
+        clean = screener._screen_entity(entity, contracts, "r1", opts, lambda *_: None)
+        assert not clean or not clean.signals
+        store.mark_entity_screened(entity.key())
+
+        screener._gather = lambda *a, **k: [holding]
+        later = screener._screen_entity(entity, contracts, "r2", opts, lambda *_: None)
+        [owner] = [s for s in later.signals if s.rule_id == "FOCI-OWNER-01"]
+        assert owner.is_new, "the 13D arrived after the last screen"
+    finally:
+        store.close()
+
+
 # ----------------------------------------------------------------------- API
 
 AUTH = {"X-API-Key": "secret-key"}

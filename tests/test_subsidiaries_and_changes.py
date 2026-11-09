@@ -178,7 +178,7 @@ def test_an_8k_is_named_for_what_it_is_in_the_flag_line():
 
 def test_the_officers_notice_says_what_changed():
     f = finding(is_new=True, change="A document first seen in this screen, filed 2026-11-04.")
-    text = render.render_text(f)
+    text = "\n".join(render.unwrap(render.render_text(f)))
     assert ("  - 8-K Item 2.03: Creation of a Direct Financial Obligation (SEC EDGAR): A "
             "document first seen in this screen, filed 2026-11-04.") in text
 

@@ -159,7 +159,7 @@ def raise_notices(store: Store, findings, run_id: str,
                                  signal_ids=decision.signal_ids,
                                  trigger_reason=decision.reason,
                                  setting=setting_note(policy, finding.severity,
-                                                      decision.reason))
+                                                      decision.reason, decision.strong))
         store.supersede_pending(finding.entity.key(), by_notice_id=notice_id)
         raised.append(notice_id)
     return raised, held

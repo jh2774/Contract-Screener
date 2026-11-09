@@ -152,6 +152,36 @@ def test_a_lower_threshold_lets_low_findings_through():
     assert pol.decide_notice("low", [sig(severity="low", score=4)], p, set()).raise_notice
 
 
+def test_low_flags_that_add_up_raise_no_notice():
+    """Amentum, 9 Nov: five LOW flags about one credit facility and a passive
+    shareholder corroborated each other into a MEDIUM finding, and a MEDIUM
+    notice. The threshold is met by a flag, not by a sum."""
+    lows = [sig(severity="low", score=4, evidence=f"passage {i}") for i in range(5)]
+    held = pol.decide_notice("medium", lows, pol.ScreeningPolicy(), set())
+    assert not held.raise_notice
+    assert held.reason.startswith("No flag is rated medium or above on its own")
+    raised = pol.decide_notice("medium", lows + [sig()], pol.ScreeningPolicy(), set())
+    assert raised.raise_notice and raised.strong == 1
+    assert len(raised.signal_ids) == 6, "the notice still reports the LOW flags with it"
+
+
+def test_a_medium_said_before_does_not_carry_new_low_news():
+    p = pol.ScreeningPolicy()
+    told, low = sig(), sig(severity="low", score=4, evidence="a new low passage")
+    d = pol.decide_notice("medium", [told, low], p, already_notified={told.key()})
+    assert not d.raise_notice
+    assert "would report is rated below medium" in d.reason
+    assert pol.decide_notice("low", [low], pol.ScreeningPolicy(notice_min_severity="low"),
+                             set()).raise_notice
+
+
+def test_an_always_event_needs_no_medium_flag():
+    p, _ = pol.ScreeningPolicy.from_dict({"notice_always": ["sanctions_match"]})
+    match = sig("SANCTION-01", "SANCTIONS", "low", 4.0)
+    assert pol.decide_notice("medium", [match, sig(severity="low", score=4)], p,
+                             set()).raise_notice
+
+
 def test_changes_only_ignores_standing_evidence():
     p, _ = pol.ScreeningPolicy.from_dict({"notice_mode": "changes_only"})
     held = pol.decide_notice("medium", [sig(is_new=False)], p, set())

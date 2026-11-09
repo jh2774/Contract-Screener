@@ -834,6 +834,9 @@ class Screener:
                        opts: ScreenOptions, progress,
                        record_changes: list[dict] | None = None) -> Finding | None:
         policy = self._policy()
+        # Asked before this screen records anything for the contractor: its
+        # filings are linked to it below.
+        first_screen = not self.store.screened_before(entity.key())
         coverage: dict[str, str] = {}
         docs = self._gather(entity, opts, progress, coverage)
         # Releases of a kind this tenant does not read are dropped before they
@@ -884,8 +887,11 @@ class Screener:
 
         # First time we see an entity everything looks "new"; that would mark a
         # baseline scan as urgent. Damp it unless the evidence is independently strong.
-        seen_before = self.store.previous_signal_ids(entity.key(), exclude_run=run_id)
-        if not seen_before:
+        # "First time" is the first screen, not the first finding: asked by
+        # earlier findings, a contractor that had always screened clean was
+        # on its first screen every time, and the filing that ended that —
+        # the change the screen is for — was recorded as nothing new.
+        if first_screen:
             engine.as_baseline(signals)
 
         finding = engine.build_finding(entity, contracts, signals, run_id=run_id)

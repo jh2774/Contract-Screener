@@ -14,6 +14,11 @@ outside the tool. Now each flag reads:
                screen's rule and what makes it fire
 
 and the HTML copy sets the flag headings and labels in bold.
+
+The text is wrapped by hand with each wrapped line under its own column
+("…a class of" / "shares in" had run back to the left margin), and a
+notice is raised only when at least one flag reaches the threshold on its
+own.
 """
 from __future__ import annotations
 
@@ -33,6 +38,11 @@ CONTRACT = Contract(award_id="HQ085825FE004", piid="HQ085825FE004",
                     awarding_sub_agency="Missile Defense Agency", award_amount=196e6,
                     ip_clause_hits=["DFARS 252.227-7013 (technical data)"])
 BASE = "https://www.sec.gov/Archives/edgar/data/2011286/"
+
+
+def logical(text: str) -> str:
+    """The notice with its wrapping undone, as the HTML copy reads it."""
+    return "\n".join(render.unwrap(text))
 
 
 def holder(form="SCHEDULE 13G/A", code="D0", name="Invesco Ltd."):
@@ -168,7 +178,7 @@ def test_a_compound_flag_says_both_facts_and_points_to_their_flags():
     assert compound.summary.startswith("Invesco Ltd., organised in Cayman Islands")
     assert "Intellectual Property Security Agreement" in compound.summary
 
-    text = render.render_text(finding)
+    text = logical(render.render_text(finding))
     start = re.search(r"\d+\. \[[A-Z]+\] Compound risk", text).start()
     block = text[start:].split("\n\n")[0]
     numbers = {line.split(".")[0].strip(): line for line in text.splitlines()
@@ -193,7 +203,7 @@ def test_a_passive_holding_is_not_half_of_a_compound_flag():
 
 def test_each_flag_reads_why_details_source_reference_basis():
     finding = screened(holder(), CREDIT_AGREEMENT)
-    text = render.render_text(finding)
+    text = logical(render.render_text(finding))
     start = re.search(r"\d+\. \[[A-Z]+\] Beneficial owner of the contractor organised "
                       r"in Bermuda", text).start()
     block = text[start:].split("\n\n")[0].splitlines()
@@ -212,11 +222,14 @@ def test_each_flag_reads_why_details_source_reference_basis():
 
 def test_the_notice_says_which_setting_raised_it():
     finding = screened(holder(), CREDIT_AGREEMENT)
-    note = setting_note(ScreeningPolicy(), finding.severity, "A finding…")
-    text = render.render_text(finding, setting=note)
+    note = setting_note(ScreeningPolicy(), finding.severity, "A finding…", strong=1)
+    text = logical(render.render_text(finding, setting=note))
     assert (f"WHY THIS NOTICE WAS RAISED\n  The finding is rated "
-            f"{finding.severity.upper()}.") in text
-    assert "set to raise a notice for findings rated MEDIUM or above" in text
+            f"{finding.severity.upper()}, and one flag in it is rated MEDIUM or above "
+            f"on its own.") in text
+    assert "set to raise a notice when at least one flag is rated MEDIUM or above" in text
+    assert "2 flags in it are rated HIGH or above on their own" in setting_note(
+        ScreeningPolicy(notice_min_severity="high"), "critical", "A finding…", strong=2)
     always = setting_note(ScreeningPolicy(), "low",
                           "Always notify: an award moves to a different contractor.")
     assert always.startswith("Always notify: an award moves") and "Always notify" in always
@@ -238,8 +251,8 @@ def test_a_queued_notice_carries_the_setting(tmp_path):
 def test_the_html_copy_bolds_the_headings_and_labels():
     text = render.render_text(screened(holder(), CREDIT_AGREEMENT))
     page = render.notice_html(text + "\n     Details:     <script>x</script>")
-    assert re.search(r"<strong>\d+\. \[MEDIUM\] Beneficial owner of the contractor "
-                     r"organised in Bermuda</strong>", page)
+    assert re.search(r"<strong>\d+\.</strong></td><td [^>]*><strong>\[MEDIUM\] Beneficial "
+                     r"owner of the contractor organised in Bermuda</strong>", page)
     for label in ("Why flagged:", "Details:", "Reference:", "Basis:"):
         assert f"<strong>{label}</strong>" in page
     assert "<strong>Source text:</strong>" not in page
@@ -247,6 +260,64 @@ def test_the_html_copy_bolds_the_headings_and_labels():
     assert ('<a href="https://www.ecfr.gov/current/title-32/section-117.11">'
             in page)
     assert "<script>" not in page and "&lt;script&gt;" in page
+
+
+# --------------------------------------------------------------- the layout
+
+def test_a_wrapped_line_starts_under_its_own_column():
+    """Each value wraps under its label's value column, each bullet under its
+    text, each flag title after its number; nothing runs back to the margin."""
+    finding = screened(holder(), CREDIT_AGREEMENT)
+    text = render.render_text(finding, setting=setting_note(
+        ScreeningPolicy(), finding.severity, "A finding…", strong=1))
+    lines = text.split("\n")
+    for line in lines:
+        if len(line.rstrip()) > render.WIDTH:   # the space after it marks a wrap
+            assert len(line.split()) <= 2 and "://" in line, line   # a link, unbroken
+    column = None   # where the next line must start, when this one wrapped
+    wrapped = 0
+    for line in lines:
+        if column is not None:
+            assert len(line) - len(line.lstrip()) == column, (column, line)
+            wrapped += 1
+        if not (line.strip() and line.endswith(" ")):
+            column = None
+        elif column is None:   # a paragraph's first line: after its label, number or mark
+            column = len(re.match(r"( {5}(?:Why flagged|Details|Source text|Reference|"
+                                  r"Basis): +| +\d+\. | +[-*] | *)", line).group(1))
+    assert wrapped > 20
+    why = next(line for line in logical(text).split("\n") if "Why flagged: Invesco" in line)
+    assert why == ("     Why flagged: Invesco Ltd., organised in Bermuda, reports owning "
+                   "10.1% of a class of shares in Amentum Holdings, Inc. (Schedule 13G/A "
+                   "filed 2026-05-07). Its Schedule 13G certifies a passive investment.")
+    assert render.has_disclaimer(text)
+
+
+def test_the_html_copy_joins_the_wrapped_lines_and_keeps_the_meant_ones():
+    text = render.render_text(screened(holder(), CREDIT_AGREEMENT))
+    page = render.notice_html(text)
+    assert ("Invesco Ltd., organised in Bermuda, reports owning 10.1% of a class of "
+            "shares in Amentum Holdings, Inc.") in page
+    # Basis: the regulation and the screen rule stay on lines of their own.
+    assert re.search(r"section-117\.11</a><br>Regulation: 32 CFR 117\.8 .*section-117\.8"
+                     r"</a><br>Screen rule: FOCI-OWNER-01", page)
+    # A reviewer's text with no wrapping marks keeps its line breaks, aligned.
+    edited = "  - one step\n    still the first step\n  - two"
+    rows = render.notice_html(edited)
+    assert "one step<br>still the first step</td>" in rows and rows.count("<tr>") == 2
+
+
+def test_a_mailbox_name_is_not_a_greeting():
+    """FPDS gives an address; the name is read off it. "jgoodwin@…" made
+    "Dear Jgoodwin," on the Amentum notice."""
+    from foci_screen.models import ContractingOfficer
+    for name, greeting in (("Jgoodwin", "Dear Contracting Officer,"),
+                           ("Jane Doe", "Dear Jane Doe,"), ("", "Dear Contracting Officer,")):
+        officer = ContractingOfficer(name=name, email="x@mail.mil", confidence="high")
+        contract = Contract(award_id="A1", piid="A1", award_amount=1.0, officer=officer)
+        text = render.render_text(Finding(entity=ENTITY, contracts=[contract], signals=[],
+                                          severity="medium", total_score=9.0))
+        assert text.startswith(greeting + "\n"), (name, text[:40])
 
 
 def test_a_link_stops_at_a_closing_quote():

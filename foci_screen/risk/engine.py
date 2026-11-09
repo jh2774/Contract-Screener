@@ -1402,12 +1402,19 @@ def build_finding(entity: Entity, contracts: list[Contract], signals: list[Signa
     # is "medium" should not arrive in a KO's inbox marked CRITICAL. Promotion
     # by one band is allowed only when at least two signals independently reach
     # the top band observed.
-    top_rank = SEVERITY_ORDER.index(ordered[0].severity)
+    #
+    # The top band is the worst flag's, not the highest-scoring one's: a
+    # sanctions match is rated by how good the name match is, not by its score
+    # (SANCTION_MATCHES), so the two can differ. And a finding is never rated
+    # below its worst flag. Read off the score alone, the exact SDN name of a
+    # contractor's parent (CRITICAL, scored 24.96 for being the parent's) made
+    # a HIGH finding, and a notice headed [HIGH] over a [CRITICAL] flag.
+    top_rank = max(SEVERITY_ORDER.index(s.severity) for s in ordered)
     corroborated = sum(
         1 for s in ordered if SEVERITY_ORDER.index(s.severity) >= top_rank) >= 2
     cap_rank = min(len(SEVERITY_ORDER) - 1, top_rank + (1 if corroborated else 0))
-    if SEVERITY_ORDER.index(severity) > cap_rank:
-        severity = SEVERITY_ORDER[cap_rank]
+    rank = max(top_rank, min(SEVERITY_ORDER.index(severity), cap_rank))
+    severity = SEVERITY_ORDER[rank]
 
     return Finding(entity=entity, signals=ordered, contracts=contracts,
                    total_score=total, severity=severity, run_id=run_id)

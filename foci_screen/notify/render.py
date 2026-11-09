@@ -92,21 +92,68 @@ LABEL_WIDTH = 13
 LABELS = ("Why flagged:", "Details:", "Source text:", "Reference:", "Basis:")
 BOLD_LABELS = ("Why flagged:", "Details:", "Reference:", "Basis:")
 
+# The text is wrapped by hand, each wrapped line indented under the start of
+# its own value, bullet or title. Left long, a line was wrapped by whatever
+# showed it, back to the left margin — "…a class of" at the end of one line,
+# "shares in" at the start of the next, under the label instead of beside it.
+WIDTH = 76
+
 # Evidence the screen wrote itself rather than quoted: a pairing of two other
 # flags, or an 8-K's item code, which the title already says.
 _NOT_QUOTED = ("COMPOUND-", "EDGAR-8K-")
 
 
-def _field(label: str, value: str) -> str:
-    return f"{FIELD}{label:<{LABEL_WIDTH}}{value}"
+def hang(first: str, text: str) -> list[str]:
+    """`first`, then `text` wrapped at WIDTH, every later line indented to
+    where `text` began.
+
+    A wrapped line ends in a space, which is how the HTML copy and the site
+    tell it from a line break the notice means, and join it up again
+    (`unwrap`): there a line wraps to the reader's window, still under its
+    own column. A word longer than the line, a link, is never broken."""
+    # Only a wrap may end a line in a space: an agency name from FPDS with
+    # one on the end would otherwise join the line after it.
+    text = (text or "").strip()
+    if len(first) + len(text) <= WIDTH:
+        return [first + text]
+    pad = " " * len(first)
+    out: list[str] = []
+    line, empty = first, True
+    for word in text.split():
+        if not empty and len(line) + 1 + len(word) > WIDTH:
+            out.append(line + " ")
+            line = pad + word
+        else:
+            line = line + ("" if empty else " ") + word
+        empty = False
+    out.append(line)
+    return out
+
+
+def unwrap(body: str) -> list[str]:
+    """A notice's lines with `hang`'s wrapping undone: a line that ends in a
+    space runs on into the next."""
+    out: list[str] = []
+    joining = False
+    for line in (body or "").replace("\r\n", "\n").split("\n"):
+        if joining and line.strip():
+            out[-1] = out[-1].rstrip() + " " + line.strip()
+        else:
+            out.append(line)
+        joining = bool(line.strip()) and line.endswith(" ")
+    return out
+
+
+def _field(label: str, value: str) -> list[str]:
+    return hang(f"{FIELD}{label:<{LABEL_WIDTH}}", " ".join(value.split()))
 
 
 def _signal_block(sig: Signal, index: int, numbers: dict[str, int] | None = None) -> str:
     as_dict = sig.to_dict()
-    lines = [f"  {index}. [{SEVERITY_LABEL.get(sig.severity, sig.severity)}] "
-             f"{flags.readable(sig.title)}"]
+    lines = hang(f"  {index}. ", f"[{SEVERITY_LABEL.get(sig.severity, sig.severity)}] "
+                                 f"{flags.readable(sig.title)}")
     why = sig.summary or first_sentence(sig.rationale) or flags.readable(sig.title)
-    lines.append(_field("Why flagged:", " ".join(why.split())))
+    lines += _field("Why flagged:", why)
 
     details = " ".join((sig.rationale or "").split())
     parts = _component_numbers(sig, numbers or {})
@@ -117,16 +164,17 @@ def _signal_block(sig: Signal, index: int, numbers: dict[str, int] | None = None
     elif sig.is_new:
         details += " New since the last screen."
     if details.strip():
-        lines.append(_field("Details:", details.strip()))
+        lines += _field("Details:", details)
 
     if sig.evidence and not sig.rule_id.startswith(_NOT_QUOTED):
-        lines.append(_field("Source text:", f'"{flags.found_text(as_dict, 400)}"'))
+        lines += _field("Source text:", f'"{flags.found_text(as_dict, 400)}"')
     if sig.source_url and not (parts and sig.source == "correlation"):
-        lines.append(_field("Reference:", sig.source_url))
+        lines += _field("Reference:", sig.source_url)
     basis = catalogue.basis_lines(as_dict)
     if basis:
-        lines.append(_field("Basis:", basis[0]))
-        lines += [FIELD + " " * LABEL_WIDTH + line for line in basis[1:]]
+        lines += _field("Basis:", basis[0])
+        for line in basis[1:]:
+            lines += hang(FIELD + " " * LABEL_WIDTH, " ".join(line.split()))
     return "\n".join(lines)
 
 
@@ -152,7 +200,10 @@ def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
     """The notice. `setting`: which of the site's settings raised it, in words
     (policy.setting_note), for the line that says why it was sent."""
     officer = finding.top_officer()
-    greeting = f"Dear {officer.name}," if officer.name else "Dear Contracting Officer,"
+    # The name is read off the officer's address (fpds._pretty_name). One word
+    # is a mailbox, not a name: "jgoodwin@…" made "Dear Jgoodwin,".
+    name = " ".join((officer.name or "").split())
+    greeting = f"Dear {name}," if " " in name else "Dear Contracting Officer,"
     ent = finding.entity
 
     subawards = [c for c in finding.contracts if c.is_subaward]
@@ -163,7 +214,8 @@ def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
         # The recipient holds no contract with this company. Say so first, or
         # the notice reads as though they do.
         primes = sorted({c.prime_recipient_name for c in subawards if c.prime_recipient_name})
-        parts.append(
+        parts += hang(
+            "",
             f"An automated public-records screen returned a "
             f"{SEVERITY_LABEL.get(finding.severity, '')} result for {ent.name}"
             + (f" (UEI {ent.uei})" if ent.uei else "")
@@ -174,7 +226,8 @@ def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
               " no privity with this company; the prime does. It is addressed to you"
               " because the prime contract is where any action would be taken.")
     else:
-        parts.append(
+        parts += hang(
+            "",
             f"An automated public-records screen returned a "
             f"{SEVERITY_LABEL.get(finding.severity, '')} result for {ent.name}"
             + (f" (UEI {ent.uei})" if ent.uei else "")
@@ -184,31 +237,32 @@ def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
         # Whose filings the SEC evidence comes from, when they are a parent's:
         # "the company" in a flag below is that company.
         parts.append("")
-        parts.append(ent.sec_note)
+        parts += hang("", ent.sec_note)
     parts.append("")
 
     # --- affected awards -------------------------------------------------
     parts.append("AFFECTED CONTRACT ACTIONS")
     for c in sorted(finding.contracts, key=lambda x: -x.award_amount)[:6]:
         where = c.awarding_sub_agency or c.awarding_agency
-        parts.append(f"  * {c.piid or c.award_id} — {where}")
+        parts += hang("  * ", f"{c.piid or c.award_id} — {where}")
+        under = "    "
         if c.is_subaward:
-            parts.append(f"    Subaward under prime {c.prime_award_id}"
-                         + (f" ({c.prime_recipient_name})" if c.prime_recipient_name else ""))
+            parts += hang(under, f"Subaward under prime {c.prime_award_id}"
+                          + (f" ({c.prime_recipient_name})" if c.prime_recipient_name else ""))
             # The figure is the prime's own FSRS entry. Quoting it as an
             # obligation invites a correction that discredits the whole notice.
-            parts.append(f"    Reported subaward value: {_fmt_money(c.award_amount)}"
-                         f" (self-reported by the prime; not an obligated amount)")
-            parts.append(f"    Reported: {c.start_date}")
+            parts += hang(under, f"Reported subaward value: {_fmt_money(c.award_amount)}"
+                                 f" (self-reported by the prime; not an obligated amount)")
+            parts += hang(under, f"Reported: {c.start_date}")
             continue
-        parts.append(f"    Value: {_fmt_money(c.award_amount)}   "
-                     f"PoP: {c.start_date} to {c.end_date}")
+        parts += hang(under, f"Value: {_fmt_money(c.award_amount)}   "
+                             f"PoP: {c.start_date} to {c.end_date}")
         if c.psc_code:
-            parts.append(f"    PSC {c.psc_code} {c.psc_description} | NAICS {c.naics_code}")
+            parts += hang(under, f"PSC {c.psc_code} {c.psc_description} | NAICS {c.naics_code}")
         if c.ip_clause_hits:
-            parts.append(f"    Data rights: {'; '.join(c.ip_clause_hits[:3])}")
+            parts += hang(under, f"Data rights: {'; '.join(c.ip_clause_hits[:3])}")
         if c.usaspending_url:
-            parts.append(f"    {c.usaspending_url}")
+            parts += hang(under, c.usaspending_url)
     parts.append("")
 
     # --- what changed ----------------------------------------------------
@@ -218,9 +272,9 @@ def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
                      f"{'s' if len(new) != 1 else ''})")
         for s in new[:5]:
             source = flags.source_label(s.to_dict())
-            parts.append(f"  - {flags.readable(s.title)}"
-                         + (f" ({source})" if source else "")
-                         + (f": {s.change}" if s.change else ""))
+            parts += hang("  - ", f"{flags.readable(s.title)}"
+                          + (f" ({source})" if source else "")
+                          + (f": {s.change}" if s.change else ""))
         parts.append("")
 
     # --- findings by category -------------------------------------------
@@ -247,7 +301,7 @@ def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
     # --- suggested next steps -------------------------------------------
     parts.append("SUGGESTED VERIFICATION STEPS")
     for step in _next_steps(finding):
-        parts.append(f"  - {step}")
+        parts += hang("  - ", step)
     parts.append("")
 
     # What could not be read for this contractor, so a quiet section of the
@@ -257,24 +311,24 @@ def render_text(finding: Finding, run_id: str = "", setting: str = "") -> str:
     if gaps:
         parts.append("SOURCES NOT FULLY CHECKED")
         for label, said in gaps:
-            parts.append(f"  - {label}: {said}")
+            parts += hang("  - ", f"{label}: {said}")
         parts.append("")
 
     if setting:
         parts.append("WHY THIS NOTICE WAS RAISED")
-        parts.append(f"  {setting}")
+        parts += hang("  ", setting)
         parts.append("")
 
     parts.append("LIMITATIONS")
-    parts.append("  " + "\n  ".join(_wrap(DISCLAIMER, 92)))
+    parts += hang("  ", DISCLAIMER)
     parts.append("")
-    parts.append(f"Screening run: {run_id or finding.run_id}   "
-                 f"Generated: {finding.generated_at}")
+    parts += hang("", f"Screening run: {run_id or finding.run_id}   "
+                      f"Generated: {finding.generated_at}")
     if officer.source:
-        parts.append(f"Addressee resolved from {officer.source} "
-                     f"(confidence: {officer.confidence}). If this is not your file, "
-                     f"please forward to the cognisant KO and reply so the routing "
-                     f"can be corrected.")
+        parts += hang("", f"Addressee resolved from {officer.source} "
+                          f"(confidence: {officer.confidence}). If this is not your file, "
+                          f"please forward to the cognisant KO and reply so the routing "
+                          f"can be corrected.")
     return "\n".join(parts)
 
 
@@ -325,7 +379,7 @@ def message_from_notice(notice: dict, *, sender: str,
     return msg
 
 
-_FLAG_LINE = re.compile(r"^(\s*)(\d+\. \[[A-Z]+\] .+)$")
+_FLAG_LINE = re.compile(r"^( *)(\d+\.) +(\[[A-Z]+\] .+)$")
 _LABEL_LINE = re.compile(r"^(\s+)(" + "|".join(re.escape(x) for x in BOLD_LABELS) + r")")
 # A section heading: capitals at the left margin ("AFFECTED CONTRACT ACTIONS"),
 # perhaps with a note in brackets after it.
@@ -347,7 +401,8 @@ def notice_line_html(line: str) -> str:
     section headings in bold, links live, everything else as written."""
     flag = _FLAG_LINE.match(line)
     if flag:
-        return flag.group(1) + "<strong>" + _linked(html.escape(flag.group(2))) + "</strong>"
+        return (flag.group(1) + "<strong>" + html.escape(flag.group(2)) + " "
+                + _linked(html.escape(flag.group(3))) + "</strong>")
     label = _LABEL_LINE.match(line)
     if label:
         rest = line[label.end():]
@@ -359,64 +414,135 @@ def notice_line_html(line: str) -> str:
 
 
 def notice_html(body: str) -> str:
-    """A notice's text as HTML: its line breaks and layout kept, the flag
-    headings and labels in bold, links that open.
+    """A notice's text as HTML: its layout kept, the flag headings and labels
+    in bold, links that open.
 
     Made from the text, not from the finding: the text is what a reviewer
     read, edited and approved, and the HTML copy must say the same.
 
-    A flag's labelled lines become a two-column table, label and value, so a
-    value that wraps stays in its column instead of running back to the left
-    edge; a mail program lays out a table where it would not keep spaces in a
-    proportional font. A line a reviewer re-indented is shown as written."""
+    The text's wrapping is undone (`unwrap`) so a line wraps to the reader's
+    window instead, and everything that hangs — a flag's title after its
+    number, a value beside its label, a bullet after its mark — is a table
+    cell, so its second line starts under its first. A mail program lays out
+    a table; it would not line up spaces in a proportional font. A line a
+    reviewer re-indented is shown as written."""
+    lines = unwrap(body)
     blocks: list[str] = []
-    plain: list[str] = []
-    rows: list[tuple[str, list[str]]] = []
-
-    def flush_plain() -> None:
-        if plain:
-            blocks.append(f'<pre style="{_PRE}">' + "\n".join(plain) + "</pre>")
-            plain.clear()
-
-    def flush_rows() -> None:
-        if rows:
-            blocks.append(_field_table(rows))
-            rows.clear()
-
-    for line in (body or "").split("\n"):
-        field = _FIELD_LINE.match(line)
-        if field:
-            flush_plain()
-            rows.append((field.group(1), [field.group(2)]))
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        flag = _FLAG_LINE.match(line)
+        if flag:
+            rows, i = _fields(lines, i + 1)
+            blocks.append(_flag_table(flag, rows))
             continue
-        more = _CONTINUED.match(line)
-        if more and rows:
-            rows[-1][1].append(more.group(1))
+        if _FIELD_LINE.match(line):
+            rows, i = _fields(lines, i)
+            blocks.append(_table(_field_rows(rows), len(FIELD)))
             continue
-        flush_rows()
-        plain.append(notice_line_html(line))
-    flush_rows()
-    flush_plain()
+        if _BULLET.match(line):
+            items, lead, i = _bullets(lines, i)
+            blocks.append(_table(_bullet_rows(items), lead))
+            continue
+        blocks.append(_paragraph(line))
+        i += 1
     return ("<html><body style=\"font-family:-apple-system,Segoe UI,Roboto,sans-serif;"
-            "font-size:14px;line-height:1.5;color:#1a1a1a\">" + "".join(blocks)
+            f"font-size:14px;line-height:1.5;color:#1a1a1a;{_BREAK}\">" + "".join(blocks)
             + "</body></html>")
 
 
-_PRE = "white-space:pre-wrap;font-family:inherit;margin:0"
 _FIELD_LINE = re.compile(r"^ {5}(" + "|".join(re.escape(x) for x in LABELS) + r")\s*(.*)$")
 _CONTINUED = re.compile(r"^ {%d}(\S.*)$" % (len(FIELD) + LABEL_WIDTH))
+_BULLET = re.compile(r"^( *)([-*•]) +(\S.*)$")
+_CELL = "vertical-align:top;padding:0"
+# A link longer than a phone is wide breaks instead of widening the page.
+_BREAK = "overflow-wrap:anywhere;word-break:break-word"
+_LABEL_CELL = "vertical-align:top;padding:0 12px 2px 0;white-space:nowrap"
+_VALUE_CELL = "vertical-align:top;padding:0 0 2px 0"
 
 
-def _field_table(rows: list[tuple[str, list[str]]]) -> str:
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _fields(lines: list[str], i: int) -> tuple[list[tuple[str, list[str]]], int]:
+    """A flag's labelled lines from `i`: (label, its lines), and where they end."""
+    rows: list[tuple[str, list[str]]] = []
+    while i < len(lines):
+        field, more = _FIELD_LINE.match(lines[i]), _CONTINUED.match(lines[i])
+        if field:
+            rows.append((field.group(1), [field.group(2)]))
+        elif more and rows:
+            rows[-1][1].append(more.group(1))
+        else:
+            break
+        i += 1
+    return rows, i
+
+
+def _bullets(lines: list[str], i: int) -> tuple[list[tuple[str, list[str]]], int, int]:
+    """A run of bullets at one indent from `i`, each with the lines under it
+    (an award's value and dates under its number): (mark, lines), the
+    indent, and where the run ends."""
+    lead = _indent(lines[i])
+    items: list[tuple[str, list[str]]] = []
+    column = 0   # where an item's text starts, and the lines under it
+    while i < len(lines):
+        line = lines[i]
+        bullet = _BULLET.match(line)
+        if bullet and len(bullet.group(1)) == lead:
+            items.append((bullet.group(2), [bullet.group(3)]))
+            column = bullet.start(3)
+        elif items and line.strip() and not bullet and _indent(line) == column:
+            items[-1][1].append(line.strip())
+        else:
+            break
+        i += 1
+    return items, lead, i
+
+
+def _table(rows: str, indent: int) -> str:
+    """Rows, set in from the left margin as far as `indent` spaces would be."""
+    return ('<table role="presentation" style="border-collapse:collapse;'
+            f'margin:0 0 0 {indent * 0.5:g}em;font-size:14px;line-height:1.5;{_BREAK}">'
+            + rows + "</table>")
+
+
+def _flag_table(flag: re.Match, rows: list[tuple[str, list[str]]]) -> str:
+    head = (f'<tr><td style="{_CELL};padding-right:.4em;white-space:nowrap">'
+            f'<strong>{html.escape(flag.group(2))}</strong></td>'
+            f'<td style="{_CELL}"><strong>{_linked(html.escape(flag.group(3)))}'
+            f'</strong></td></tr>')
+    if rows:
+        head += (f'<tr><td style="{_CELL}"></td><td style="{_CELL}">'
+                 f'{_table(_field_rows(rows), 0)}</td></tr>')
+    return _table(head, len(flag.group(1)))
+
+
+def _field_rows(rows: list[tuple[str, list[str]]]) -> str:
     cells = []
     for label, values in rows:
         name = f"<strong>{label}</strong>" if label in BOLD_LABELS else label
         value = "<br>".join(_linked(html.escape(v)) for v in values)
-        cells.append('<tr><td style="vertical-align:top;padding:0 12px 2px 0;'
-                     f'white-space:nowrap">{name}</td>'
-                     f'<td style="vertical-align:top;padding:0 0 2px 0">{value}</td></tr>')
-    return ('<table role="presentation" style="border-collapse:collapse;margin:0 0 0 2.4em;'
-            'font-size:14px;line-height:1.5">' + "".join(cells) + "</table>")
+        cells.append(f'<tr><td style="{_LABEL_CELL}">{name}</td>'
+                     f'<td style="{_VALUE_CELL}">{value}</td></tr>')
+    return "".join(cells)
+
+
+def _bullet_rows(items: list[tuple[str, list[str]]]) -> str:
+    return "".join(
+        f'<tr><td style="{_CELL};padding-right:.5em">{html.escape(mark)}</td>'
+        f'<td style="{_CELL}">' + "<br>".join(_linked(html.escape(v)) for v in values)
+        + "</td></tr>" for mark, values in items)
+
+
+def _paragraph(line: str) -> str:
+    if not line.strip():
+        return "<div>&nbsp;</div>"
+    text = notice_line_html(line.strip()) if not _indent(line) \
+        else _linked(html.escape(line.strip()))
+    return (f'<div style="margin-left:{_indent(line) * 0.5:g}em;'
+            f'white-space:pre-wrap">{text}</div>')
 
 
 def write_eml(finding: Finding, out_dir: str, *, sender: str, recipient: str,
@@ -432,7 +558,7 @@ def write_eml(finding: Finding, out_dir: str, *, sender: str, recipient: str,
 def _wrap(text: str, width: int) -> list[str]:
     words, line, out = text.split(), "", []
     for w in words:
-        if len(line) + len(w) + 1 > width:
+        if line and len(line) + len(w) + 1 > width:
             out.append(line)
             line = w
         else:

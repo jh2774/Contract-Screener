@@ -346,6 +346,25 @@ class TestCorrelation(unittest.TestCase):
         finding = engine.build_finding(ENTITY, contracts, signals)
         self.assertEqual(finding.severity, "critical")
 
+    def test_a_finding_is_never_rated_below_its_worst_flag(self):
+        """A sanctions match is rated by how good the name match is, not by its
+        score: the exact SDN name of a contractor's parent is CRITICAL though
+        scored 24.96. Read off the score alone, the finding was HIGH — a
+        notice headed [HIGH] over a [CRITICAL] flag."""
+        contracts = [make_contract()]
+        for kind, whose, expected in (("exact", "parent", "critical"),
+                                      ("core", "holder", "high")):
+            listed = Document(source=next(iter(engine.LIST_SOURCES)), key=kind + whose,
+                              title="ACME", text="entry",
+                              meta={"match": kind, "whose": whose,
+                                    "list": "Treasury SDN list", "entry": "ACME"})
+            [match] = engine.rule_sanctions_hit(
+                listed, engine.RuleContext(entity=ENTITY, contracts=contracts))
+            self.assertEqual(match.severity, expected)
+            self.assertNotEqual(engine.band(match.score), expected)
+            finding = engine.build_finding(ENTITY, contracts, [match])
+            self.assertEqual(finding.severity, expected)
+
     def test_scoring_has_diminishing_returns(self):
         """Many distinct medium signals must not outrank one critical."""
         contracts = [make_contract()]
@@ -440,7 +459,7 @@ class TestRendering(unittest.TestCase):
         self.assertIn("FOCI/IP", subject, "both families present -> combined tag")
 
     def test_body_has_rationale_evidence_and_disclaimer(self):
-        body = render.render_text(self._finding(), "testrun")
+        body = "\n".join(render.unwrap(render.render_text(self._finding(), "testrun")))
         self.assertIn("Why flagged:", body)
         self.assertIn("Source text:", body)
         self.assertIn("SUGGESTED VERIFICATION STEPS", body)

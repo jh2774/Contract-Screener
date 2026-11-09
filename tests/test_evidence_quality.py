@@ -152,7 +152,7 @@ def test_the_officers_notice_names_sources_and_says_what_was_not_checked():
         severity="medium", total_score=9.0,
         coverage={"SEC filings": "checked",
                   "USPTO patent liens": "not checked: the site has no USPTO key"})
-    text = render.render_text(finding)
+    text = "\n".join(render.unwrap(render.render_text(finding)))
     assert "China named in an SEC filing" in text
     assert ("Basis:       Regulation: 32 CFR 117.11 (foreign ownership, control or "
             "influence of a cleared contractor) https://www.ecfr.gov/current/title-32/"
