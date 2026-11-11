@@ -884,9 +884,13 @@ html.intro-cover::before {
 /* ---------------------------------------------------------- the dashboard */
 
 /* Signed in, the Overview is your own lists; the earth turns beside them,
-   framed like the welcome page's and kept in view as the lists scroll. It
-   goes above the lists on a narrow window, and on a phone is left out. */
+   framed like the welcome page's and kept in view as the lists scroll, with
+   the credit beneath it. The column fills the window below the frozen header
+   (--header-h, measured in app.js), as far from the window's foot as the
+   frame is from the header: main's top padding, both. It goes above the
+   lists on a narrow window, and on a phone is left out. */
 .dash {
+  --dash-gap: 24px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 40%);
   gap: 32px;
@@ -894,13 +898,32 @@ html.intro-cover::before {
 }
 .dash-main { grid-column: 1; grid-row: 1; }
 .dash-main > .page-head { margin-top: 4px; }
-.dash-aside { grid-column: 2; grid-row: 1; position: sticky; top: 128px; }
-.dash-frame { position: relative; border: 1px solid var(--border); padding: 8px; }
-.dash-globe { height: min(460px, calc(100vh - 190px)); min-height: 260px; }
+.dash-aside {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  top: calc(var(--header-h, 104px) + var(--dash-gap));
+  height: calc(100vh - var(--header-h, 104px) - 2 * var(--dash-gap));
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dash-frame {
+  position: relative;
+  border: 1px solid var(--border);
+  padding: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.dash-globe { flex: 1 1 auto; min-height: 260px; }
+.dash-credit { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; text-align: center; }
 @media (max-width: 980px) {
   .dash { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .dash-main, .dash-aside { grid-column: 1; grid-row: auto; }
-  .dash-aside { position: static; }
+  .dash-aside { position: static; height: auto; min-height: 0; }
+  .dash-frame { flex: none; }
   .dash-globe { height: 260px; min-height: 0; }
 }
 @media (max-width: 720px) {

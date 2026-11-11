@@ -1328,12 +1328,15 @@ async function viewMyDashboard() {
 
   view.innerHTML = `
    <div class="dash">
-    <aside class="dash-aside" aria-hidden="true">
-      <div class="dash-frame">
+    <aside class="dash-aside">
+      <div class="dash-frame" aria-hidden="true">
         <span class="corner tl"></span><span class="corner tr"></span>
         <span class="corner bl"></span><span class="corner br"></span>
         <div class="dash-globe" id="dash-globe"></div>
       </div>
+      <p class="dash-credit">Developed by <a href="https://www.linkedin.com/in/julian-higgins/"
+        target="_blank" rel="noopener noreferrer">Julian Higgins</a> | About <a
+        href="https://concordnatsec.org/" target="_blank" rel="noopener noreferrer">Concord</a></p>
     </aside>
     <div class="dash-main">
     <div class="page-head">
@@ -5519,6 +5522,18 @@ document.getElementById("search-form").onsubmit = (e) => {
   const q = document.getElementById("search-input").value.trim();
   location.hash = `#/search/${encodeURIComponent(q)}`;
 };
+
+/* The frozen header's height, as --header-h, for what has to fit beneath it
+ * (the dashboard's globe column). It changes when the links wrap. */
+(() => {
+  const topbar = document.querySelector(".topbar");
+  if (!topbar) return;
+  const note = () => document.documentElement.style.setProperty(
+    "--header-h", `${topbar.offsetHeight}px`);
+  note();
+  if (window.ResizeObserver) new ResizeObserver(note).observe(topbar);
+  else window.addEventListener("resize", note);
+})();
 
 /* -------------------------------------------------------------- the theme */
 
