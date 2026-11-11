@@ -335,7 +335,7 @@ cognisant KO can redirect it.
      Basis:       Regulation: 32 CFR 117.11 (foreign ownership, control or
                   influence of a cleared contractor)
                   https://www.ecfr.gov/current/title-32/section-117.11
-                  Screen rule: FOCI-OWNER-01 (FOCI-Screener Rules page),
+                  Screen rule: FOCI-OWNER-01 (Contract Screener Rules page),
                   which fires when …
 ```
 
@@ -1146,14 +1146,14 @@ DEPLOY.md, "Turning on email alerts", has the steps.
 
 The **Screening** page holds a policy per tenant, in two halves.
 
-**What to screen for.** Risk categories — FOCI, corporate structure, IP pledged as collateral,
+**Screening options.** Risk categories — FOCI, corporate structure, IP pledged as collateral,
 IP transfer or distress, sanctions, company disclosures — and which kinds of company release to
 read at all. A category switched off is dropped before anything is scored, so it can neither
 raise a finding nor combine with another into one; a release kind switched off is not read, so
 it builds no history either. Individual rules and their weights stay on the **Rules** page,
 which is the finer layer underneath.
 
-**What raises a notice.** A severity threshold (low to critical — not "info", since a notice
+**Notice options.** A severity threshold (low to critical — not "info", since a notice
 about something scored as informational has nothing in it to act on), which at least one flag
 must reach on its own: lower-rated flags that corroborate each other lift a finding one band
 for ranking, but do not write to a contracting officer (Amentum's MEDIUM was five LOW flags

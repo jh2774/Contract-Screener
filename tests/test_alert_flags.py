@@ -70,7 +70,7 @@ def test_a_flag_is_one_line_with_the_evidence_and_sources_under_it(store):
                  "USPTO patent liens": "not checked: the site has no USPTO key"})
     delivery = email(store, sid)
     body = delivery["body_text"]
-    assert delivery["subject"] == 'FOCI-Screener [HIGH]: 1 flag for "Harborlight watch"'
+    assert delivery["subject"] == 'Contract Screener [HIGH]: 1 flag for "Harborlight watch"'
     assert re.search(r"^\[HIGH\] FLAG 1: ACME DYNAMICS LLC — Russia nexus in an SEC filing, "
                      r"and 1 more finding: sanctions and export lists \(SEC EDGAR, "
                      r"Treasury SDN list\)$", body, re.M)
@@ -112,7 +112,7 @@ def test_flags_come_most_serious_first_and_a_routine_change_is_an_update():
     ]
     items.sort(key=lambda i: (flags.rank(i["severity"]), -i["importance"]))
     subject, text, html = alerts.compose({"name": "Watch"}, items)
-    assert subject == 'FOCI-Screener [HIGH]: 1 flag and 1 update for "Watch"'
+    assert subject == 'Contract Screener [HIGH]: 1 flag and 1 update for "Watch"'
     head = text.split("—" * 24)[0]
     assert head.index("[HIGH] FLAG 1") < head.index("[INFO] UPDATE 2"), \
         "a list of every flag first, when there is more than one"

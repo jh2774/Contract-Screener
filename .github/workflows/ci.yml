@@ -143,7 +143,7 @@ jobs:
           done
           cat /tmp/health.json
           # The web UI must be inside the image, not just the repo.
-          curl -fsS http://localhost:8000/ | grep -q FOCI-Screener
+          curl -fsS http://localhost:8000/ | grep -q "Contract Screener"
           curl -fsS http://localhost:8000/app.js > /dev/null
           curl -fsS http://localhost:8000/concord-logo.png > /dev/null
           # Auth must fail closed.

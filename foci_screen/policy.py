@@ -7,12 +7,12 @@ standing medium finding queued an identical notice to the same contracting
 officer every night, which is the fastest way to teach a reviewer to approve
 without reading.
 
-**What to screen for** narrows the evidence: risk categories switched off are
+**Screening options** narrow the evidence: risk categories switched off are
 dropped before anything is scored or compounded, and company releases of a
 switched-off kind are not read at all. Per-rule switches and weights already
 exist on the Rules page; this is the coarser layer above them.
 
-**What raises a notice** decides which findings reach the review queue. The
+**Notice options** decide which findings reach the review queue. The
 default keeps the old threshold but adds the thing that was missing: a piece
 of evidence notifies once. After that it has been said, and saying it again
 tomorrow is noise. A rejected notice counts as said — a reviewer's "no" is the
@@ -311,8 +311,8 @@ def setting_note(policy: ScreeningPolicy, severity: str, reason: str,
     itself: the reader can find the same setting on the Screening page.
     `strong`: how many flags in it are rated at the threshold on their own."""
     if reason.startswith("Always notify"):
-        return (f"{reason} This is the “Always notify” setting under “What "
-                f"raises a notice” on FOCI-Screener's Screening page.")
+        return (f"{reason} This is the “Always notify me when...” setting under "
+                f"“Notice options” on Contract Screener's Screening page.")
     when = ("each piece of evidence once, when it is first found"
             if policy.notice_mode == "first_seen"
             else "only evidence that is new since the previous screen")
@@ -322,8 +322,8 @@ def setting_note(policy: ScreeningPolicy, severity: str, reason: str,
         flagged = (f", and {'one flag' if strong == 1 else f'{strong} flags'} in it "
                    f"{'is' if strong == 1 else 'are'} rated {floor} or above on "
                    f"{'its' if strong == 1 else 'their'} own")
-    return (f"The finding is rated {severity.upper()}{flagged}. FOCI-Screener's "
-            f"Screening page (“What raises a notice”) is set to raise a notice when "
+    return (f"The finding is rated {severity.upper()}{flagged}. Contract Screener's "
+            f"Screening page (“Notice options”) is set to raise a notice when "
             f"at least one flag is rated {floor} or above, {when}.")
 
 

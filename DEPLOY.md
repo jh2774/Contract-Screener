@@ -413,7 +413,7 @@ need you to own a domain.
 
 1. Sign up, and confirm your own email address when it asks.
 2. **Add the address alerts will come from.** In Brevo: your organisation name (top right) →
-   **Senders, domains, IPs** → **Senders** → **Add a sender**. Enter a name ("FOCI-Screener")
+   **Senders, domains, IPs** → **Senders** → **Add a sender**. Enter a name ("Contract Screener")
    and an address you can read. Brevo emails that address a code or link; confirm it.
    Recipients' replies go to this address.
 3. **Create an API key.** Organisation name → **SMTP & API** → **API keys** → **Generate a new

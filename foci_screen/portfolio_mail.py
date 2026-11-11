@@ -40,7 +40,7 @@ def compose(view: dict, key: str, base_url: str, *, sent_by: str = "",
             note: str = "") -> tuple[str, str, str]:
     """(subject, text, html). `sent_by` is set when it goes to someone else."""
     name = view.get("name") or "Portfolio"
-    site = urlsplit(base_url).netloc or "FOCI-Screener"
+    site = urlsplit(base_url).netloc or "Contract Screener"
     totals = view.get("totals") or {}
     n = totals.get("companies", 0)
     severity = view.get("severity") or {}
@@ -52,8 +52,8 @@ def compose(view: dict, key: str, base_url: str, *, sent_by: str = "",
 
     subject = (f"{sent_by} shared a portfolio: {name}" if sent_by
                else f"Your portfolio: {name}")
-    intro = (f"{sent_by} sent you this portfolio from FOCI-Screener ({site})."
-             if sent_by else f"Your portfolio from FOCI-Screener ({site}), as you asked.")
+    intro = (f"{sent_by} sent you this portfolio from Contract Screener ({site})."
+             if sent_by else f"Your portfolio from Contract Screener ({site}), as you asked.")
     summary = (f"\"{name}\" watches {n} compan{'y' if n == 1 else 'ies'}."
                + (f" Latest severity: {by_severity}." if by_severity else "")
                + (f" {unscreened} not screened on the site yet." if unscreened else ""))

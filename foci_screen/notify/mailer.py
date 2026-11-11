@@ -49,7 +49,7 @@ from email.utils import formataddr, make_msgid
 
 log = logging.getLogger("foci.mailer")
 
-SENDER_NAME = "FOCI-Screener"
+SENDER_NAME = "Contract Screener"
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 RESEND_URL = "https://api.resend.com/emails"
 

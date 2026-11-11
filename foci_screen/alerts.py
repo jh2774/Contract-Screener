@@ -55,7 +55,7 @@ log = logging.getLogger("foci.alerts")
 
 FOOTER = (
     "You are receiving this because your address was added to the \"{name}\" alert "
-    "list in FOCI-Screener. {stop}\n\n"
+    "list in Contract Screener. {stop}\n\n"
     "Drawn from public records. This is not a FOCI determination or a finding of "
     "wrongdoing — it tells you where something changed so you can look for yourself."
 )
@@ -219,7 +219,7 @@ def formd_item(change: dict, base_url: str = "", entity_key: str = "") -> dict:
         links.append(("The Form D filing on EDGAR", change["links"]["filing"]))
     links.append(("All of the company's SEC filings", change["links"]["company"]))
     if base_url and entity_key:
-        links.append(("The contractor in FOCI-Screener",
+        links.append(("The contractor in Contract Screener",
                       f"{base_url.rstrip('/')}/#/entity/{entity_key}"))
     return {
         "item_id": f"formd:{change['change_id']}",
@@ -253,7 +253,7 @@ def notice_item(notice: dict, base_url: str, finding: dict | None = None,
         "detail": "" if parts["points"] else (notice.get("trigger_reason")
                                              or notice.get("subject") or ""),
         "explainer": "",
-        "where": "" if parts["links"] else "The contractor's page in FOCI-Screener",
+        "where": "" if parts["links"] else "The contractor's page in Contract Screener",
         "importance": 5,
         "severity": severity if severity in flags.SEVERITIES else "medium",
         **parts,
@@ -451,7 +451,7 @@ def compose(subscription: dict, items: list[dict],
     (`notify.flags`). The subject carries the most serious rating."""
     name = subscription["name"]
     items = [_as_flag(i) for i in items]
-    subject = (f"FOCI-Screener [{flags.LABEL[flags.worst(items)]}]: "
+    subject = (f"Contract Screener [{flags.LABEL[flags.worst(items)]}]: "
                f"{flags.counts(items)} for \"{name}\"")
     text = flags.text_body(name, items, footer(name, unsubscribe))
 

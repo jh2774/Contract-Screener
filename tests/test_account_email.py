@@ -182,7 +182,7 @@ def test_an_invited_colleague_joins_the_same_workspace(make_client, monkeypatch)
     r = invite(owner)
     assert r.status_code == 201 and r.json()["delivery"]["sent"] and r.json()["link"] == ""
     [mail] = sent_to(post, "colleague@agency.gov")
-    assert mail["subject"] == "owner@agency.gov invited you to Concord on FOCI-Screener"
+    assert mail["subject"] == "owner@agency.gov invited you to Concord on Contract Screener"
     token = token_of(link_in(mail["textContent"], "/#/join/"))
 
     colleague = client(app_module)

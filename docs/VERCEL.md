@@ -1,4 +1,4 @@
-# Deploying FOCI-Screener on Vercel, with Supabase
+# Deploying Contract Screener on Vercel, with Supabase
 
 The website runs on **Vercel** as one Python function, at **contractscreener.com**. Its
 database is **Supabase** Postgres, connected to the Vercel project, and alert emails go out
@@ -19,7 +19,7 @@ Vercel), resend.com and github.com.
     manager's generator. Nobody needs it to use the site. It is for the few things kept for
     whoever looks after it (see "Who can do what");
   * a **contact line for the SEC**, which refuses requests without one:
-    `FOCI-Screener (your.name@your-organisation.com)`.
+    `Contract Screener (your.name@your-organisation.com)`.
 
 ## 1. Create the Vercel project
 
@@ -373,7 +373,7 @@ the same order every time — a **summary**, the **action items**, then the **de
          Document: … https://www.sec.gov/…
        Not fully checked:
          • USPTO patent liens: not checked: the site has no USPTO key or imported patent dataset
-       Open the contractor in FOCI-Screener: https://contractscreener.com/#/entity/…
+       Open the contractor in Contract Screener: https://contractscreener.com/#/entity/…
 ```
 
 The summary says **what changed**: on a contractor's first screen, that everything is what it

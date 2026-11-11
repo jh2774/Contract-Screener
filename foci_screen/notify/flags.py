@@ -223,7 +223,7 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
     coverage = [f"{label}: {said}" for label, said in
                 ((finding or {}).get("coverage") or {}).items() if said != "checked"]
     key = notice.get("entity_key", "")
-    links = [("Open the contractor in FOCI-Screener",
+    links = [("Open the contractor in Contract Screener",
               f"{base_url.rstrip('/')}/#/entity/{key}")] if base_url and key else []
     return {"flag": flag, "sources": sources, "summary": summary, "points": points,
             "facts": facts, "checks": checks, "coverage": coverage, "links": links,
@@ -445,7 +445,7 @@ RATINGS = ("Ratings: CRITICAL and HIGH — strong evidence, worth checking soon;
 
 def text_body(name: str, items: list[dict], footer: str) -> str:
     tally = by_severity(items)
-    lines = [f"FOCI-Screener found {counts(items)} for the companies in \"{name}\""
+    lines = [f"Contract Screener found {counts(items)} for the companies in \"{name}\""
              + (f": {tally}." if tally else "."), ""]
     # Headings stay on one line each, as a list to scan: a mail program wraps
     # them. The detail under each is wrapped, to keep its indent.
@@ -486,7 +486,7 @@ def html_body(name: str, items: list[dict], footer_html: str) -> str:
     tally = by_severity(items)
     parts = ['<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;'
              'line-height:1.5;color:#1c1c1c;max-width:680px">',
-             f"<p>FOCI-Screener found <strong>{e(counts(items))}</strong> for the "
+             f"<p>Contract Screener found <strong>{e(counts(items))}</strong> for the "
              f"companies in <strong>{e(name)}</strong>"
              + (f": {e(tally)}." if tally else ".") + "</p>"]
     if len(items) > 1:

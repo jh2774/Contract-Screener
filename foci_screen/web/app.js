@@ -1156,39 +1156,36 @@ async function viewOverview() {
   renderFullDatabase(d);
 }
 
+/* What the screen reads, as a table to look things up in rather than a
+ * story told in steps. */
 function aboutCard() {
+  const sources = [
+    ["USAspending.gov, FPDS-NG", "Awards: the company that won each, its parent, and the "
+      + "contracting officer responsible"],
+    ["SEC EDGAR", "Filings: 5% holders (Schedules 13D and 13G), 8-Ks and their exhibits, "
+      + "annual and quarterly reports, Form D"],
+    ["SEC adviser records (Form ADV)", "Who manages the funds that hold the company, and "
+      + "how much of each fund is owned outside the U.S."],
+    ["Twelve U.S. sanctions and export lists", "The company, its parent and its 5% holders, "
+      + "among them Treasury's SDN list and Commerce's Entity List"],
+    ["SAM.gov", "Exclusions and registrations"],
+    ["USPTO", "Patent assignments, and patents pledged to lenders"],
+    ["The company's own pages", "Press and investor releases"],
+  ];
   return `
     <div class="card about">
-      <h2>What FOCI-Screener does</h2>
-      <p class="muted">FOCI-Screener watches the companies that hold federal
-      contracts for signs of <strong>Foreign Ownership, Control or Influence
-      (FOCI)</strong> and for risks to their intellectual property, such as
-      patents pledged as loan collateral or sold off. It looks for
-      <strong>changes</strong>: a contractor that has always been a Delaware
-      company is not news, but one that filed a notice last week about a new
-      offshore investor is.</p>
-      <ol class="muted">
-        <li><strong>Find the contracts.</strong> For a chosen agency it pulls
-        recent awards from USAspending and FPDS, with the winning company, its
-        parent, and the contracting officer responsible for each award.</li>
-        <li><strong>Check the contractors.</strong> For each company it reads
-        SEC filings, investment-adviser records, twelve U.S. sanctions and export lists
-        (among them Treasury's SDN list and Commerce's Entity List) for it, its parent
-        and its 5% holders, SAM.gov exclusions and registrations, USPTO patent
-        assignments, and the company's own press and investor pages.</li>
-        <li><strong>Track what changed.</strong> Every document it reads is
-        stored and fingerprinted. On later screens, rules run against what is
-        new, so findings point to fresh disclosures rather than old news.</li>
-        <li><strong>Draft a notice.</strong> When a contractor's findings are
-        serious enough, it drafts a notice to the contracting officer named on
-        the award. A person reviews every notice, and nothing is emailed
-        automatically.</li>
-      </ol>
-      <p class="muted">The first screen of an agency sets a baseline; screens
-      after that show what moved. Results are leads for an analyst to review,
-      drawn from public records, not a FOCI determination.</p>
+      <h2>Sources that Contract Screener covers</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Source</th><th>For</th></tr></thead>
+        <tbody>${sources.map(([s, f]) => `<tr><td>${esc(s)}</td>
+          <td class="muted">${esc(f)}</td></tr>`).join("")}</tbody>
+      </table></div>
+      <p class="muted">Every document read is kept and fingerprinted, so a later screen
+      reports what changed, not what was always there. A finding serious enough drafts a
+      notice to the contracting officer named on the award; a person reviews each one,
+      and nothing is emailed automatically. Results are leads drawn from public records,
+      not a FOCI determination.</p>
     </div>
-
 `;
 }
 
@@ -1401,32 +1398,27 @@ function viewWelcome() {
   const browserPortfolio = savedPortfolioKey();
   const closed = authStatus && authStatus.signup === "closed";
   view.innerHTML = `
-    <div class="page-head">
-      <h1>Welcome to FOCI-Screener</h1>
-      <div class="sub">Screening the companies that hold federal contracts for foreign
-        ownership, control or influence.</div>
-    </div>
-
-    <div class="card">
-      <h2>Start with a company</h2>
-      <p class="muted">Type a company's name in the search box at the top of the page.
-      Suggestions appear as you type: companies already screened here first, then any
-      company that holds federal contracts. Choose one to see what has been found, or to
-      screen it.</p>
-      <div class="actions"><button type="button" class="primary" id="welcome-search">Go to
-        the search box</button></div>
-    </div>
-
-    <div class="card">
-      <h2>Keep track of your work</h2>
-      <p class="muted">${closed ? "With an account" : "With a free account"}, this page shows
-      what you have searched for, the contractors you opened and the screens you started,
-      and your portfolios, watchlists and email alerts are kept in a workspace of your own.</p>
-      <div class="actions">
-        ${closed ? "" : '<button type="button" class="primary" id="welcome-signup">Create an account</button>'}
-        <button type="button" id="welcome-signin">Sign in</button>
-      </div>
-    </div>
+    <section class="hero" aria-labelledby="welcome-title">
+      <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
+      <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
+      <div class="hero-globe" id="welcome-globe"></div>
+      <h1 id="welcome-title">Contract Screener</h1>
+      <p class="hero-sub">Companies that hold federal contracts, screened in public records
+        for foreign ownership, control or influence and for risks to their intellectual
+        property.</p>
+      <form class="hero-search" id="welcome-search-form" role="search">
+        <label class="hero-prompt" for="welcome-q">&gt;</label>
+        <input id="welcome-q" type="search" autocomplete="off" spellcheck="false"
+               placeholder="a contractor's name, an award, an agency"
+               aria-label="Search contractors, awards, contracting officers and agencies">
+        <button type="submit" class="primary">Search</button>
+      </form>
+      <p class="hero-links">
+        <button type="button" class="linkish" id="welcome-signin">Sign in</button>
+        ${closed ? "" : `or <button type="button" class="linkish" id="welcome-signup">create an
+          account</button>`}
+        to keep your searches, portfolios, watchlists and alerts.</p>
+    </section>
 
     ${browserPortfolio ? `<div class="card">
       <h2>Your portfolio in this browser</h2>
@@ -1438,7 +1430,15 @@ function viewWelcome() {
 
     ${everythingSection("on this site")}`;
 
-  document.getElementById("welcome-search").onclick = () => searchInput.focus();
+  // The same search as the header's: the results page, with every kind of match.
+  document.getElementById("welcome-search-form").onsubmit = (e) => {
+    e.preventDefault();
+    const q = document.getElementById("welcome-q").value.trim();
+    if (!q) { document.getElementById("welcome-q").focus(); return; }
+    recentCache = null;
+    location.hash = `#/search/${encodeURIComponent(q)}`;
+  };
+  if (window.ContractGlobe) window.ContractGlobe.mount(document.getElementById("welcome-globe"));
   document.getElementById("welcome-signin").onclick = () => openAccountDialog();
   const signup = document.getElementById("welcome-signup");
   if (signup) {
@@ -4567,7 +4567,7 @@ function portfolioEmpty(key = "", error = "", mine = null) {
     </div>
 
     <div class="card">
-      <h2>Or build one</h2>
+      <h2>Build a new portfolio</h2>
       <p class="muted">One company per line — a UEI, or the name as it appears on
       an award. You will get a key back to save.</p>
       <input id="pf-name" placeholder="Name this portfolio" style="width:100%;
@@ -4671,12 +4671,22 @@ function wirePortfolio(loadedName) {
  * the engine does not understand. Saving is explicit, and the preview runs
  * the real decision over past findings before anything changes — choosing a
  * notice threshold without seeing what it does is guessing. */
+/* An option's key as its name, in sentence case like the words beside it:
+ * "first_seen" is "First seen", "IP_COLLATERAL" is "IP collateral". */
+const OPTION_ACRONYMS = new Set(["FOCI", "IP", "SEC", "SAM", "USPTO"]);
+function optionName(key) {
+  const words = String(key || "").split("_").filter(Boolean).map((w) =>
+    (OPTION_ACRONYMS.has(w.toUpperCase()) ? w.toUpperCase() : w.toLowerCase()));
+  const text = words.join(" ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function checkboxes(name, options, selected, hint = {}) {
   return Object.entries(options).map(([value, label]) => `
     <label class="check">
       <input type="checkbox" name="${esc(name)}" value="${esc(value)}"
         ${selected.includes(value) ? "checked" : ""}>
-      <span><strong>${esc(value.replace(/_/g, " "))}</strong>
+      <span><strong>${esc(optionName(value))}</strong>
         <span class="muted"> — ${esc(typeof label === "string" ? label : label.label)}</span>
         ${hint[value] ? `<span class="muted" style="font-size:11.5px"> (${esc(hint[value])})</span>` : ""}
       </span>
@@ -4725,20 +4735,20 @@ async function viewScreening(notes) {
 
     <form id="policy-form">
     <div class="card">
-      <h2>What to screen for</h2>
+      <h2>Screening options</h2>
       <p class="muted">A category switched off is dropped before anything is
       scored, so it cannot raise a finding or combine with another into one.
       For individual rules and their weights, see <a href="#/rules">Rules</a>.</p>
       <div class="checks">${checkboxes("categories", cat.categories, p.categories)}</div>
 
-      <h3 style="margin-top:18px">Company releases to read</h3>
+      <h3 style="margin-top:18px">Company release options</h3>
       <p class="muted">From release feeds and saved alert emails. A kind switched
       off is not read at all, so it builds no history either.</p>
       <div class="checks">${checkboxes("release_kinds", cat.release_kinds, p.release_kinds)}</div>
     </div>
 
     <div class="card">
-      <h2>What raises a notice</h2>
+      <h2>Notice options</h2>
       <p class="muted">A notice is a draft for a person to read, edit and approve
       — nothing here sends anything. <strong>Each piece of evidence notifies
       once</strong>: after that it has been said, and a rejected notice counts, so
@@ -4759,7 +4769,7 @@ async function viewScreening(notes) {
         ${Object.entries(cat.notice_modes).map(([k, label]) => `
           <label class="check"><input type="radio" name="notice_mode" value="${esc(k)}"
             ${k === p.notice_mode ? "checked" : ""}>
-            <span><strong>${esc(k.replace(/_/g, " "))}</strong>
+            <span><strong>${esc(optionName(k))}</strong>
               <span class="muted"> — ${esc(label)}</span></span></label>`).join("")}
       </div>
 
@@ -4768,7 +4778,7 @@ async function viewScreening(notes) {
         Object.fromEntries(Object.entries(cat.categories).filter(([k]) => k !== "DISCLOSURE")),
         p.notice_categories)}</div>
 
-      <h3 style="margin-top:14px">Always notify me when</h3>
+      <h3 style="margin-top:14px">Always notify me when...</h3>
       <p class="muted">Regardless of the threshold above — still once each.</p>
       <div class="checks">${checkboxes("notice_always", cat.events, p.notice_always, eventHints)}</div>
     </div>
@@ -4938,7 +4948,7 @@ function watchlistPolicyForm(w, cat) {
       s || "Follow Screening settings"}</option>`).join("");
   const mode = ["", ...Object.keys(cat.notice_modes)].map((m) =>
     `<option value="${m}" ${m === (o.notice_mode || "") ? "selected" : ""}>${
-      m ? m.replace(/_/g, " ") : "Follow Screening settings"}</option>`).join("");
+      m ? optionName(m) : "Follow Screening settings"}</option>`).join("");
   const ownCats = Array.isArray(o.categories);
   return `
     <form class="wl-policy" data-id="${esc(w.watchlist_id)}" hidden>
@@ -5027,7 +5037,11 @@ async function viewWatchlists(notes) {
         <label>Months to look back <input name="months_back" type="number" min="1" max="60" value="12"></label>
         <label>Awards to read <input name="max_awards" type="number" min="1" max="500" value="25"></label>
         <label>Contractors to screen <input name="max_entities" type="number" min="1" max="100" value="5"></label>
-        <label>Subcontractors too <input name="max_subaward_entities" type="number" min="0" max="50" value="0"></label>
+        <label>Screen subcontractors
+          <select name="screen_subcontractors">
+            <option value="no" selected>No</option>
+            <option value="yes">Yes</option>
+          </select></label>
         <label>Notify at or above
           <select name="notice_min_severity">
             <option value="">Follow Screening settings</option>
@@ -5089,12 +5103,16 @@ async function viewWatchlists(notes) {
       showError({ title: "Nothing to screen", message: "Give an agency or a contractor." });
       return;
     }
+    // Yes screens as many subcontractors as contractors (the screen takes at
+    // most 50); No, none.
+    const subcontractors = text("screen_subcontractors") === "yes"
+      ? Math.min(50, int("max_entities") || 0) : 0;
     const body = {
       name: text("name"),
       screen: {
         agency: text("agency"), sub_agency: text("sub_agency"), recipient: text("recipient"),
         months_back: int("months_back"), max_awards: int("max_awards"),
-        max_entities: int("max_entities"), max_subaward_entities: int("max_subaward_entities"),
+        max_entities: int("max_entities"), max_subaward_entities: subcontractors,
       },
     };
     if (text("notice_min_severity")) {

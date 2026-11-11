@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FOCI-Screener</title>
+<title>Contract Screener</title>
 <meta name="color-scheme" content="dark light">
 <script>
   // The theme picked in this browser, before anything is drawn, so a light
@@ -17,13 +17,15 @@
 </script>
 <link rel="icon" type="image/png" href="./concord-icon.png">
 <link rel="stylesheet" href="./styles.css">
+<script src="./intro.js"></script>
 </head>
 <body>
 
 <header class="topbar">
-  <a class="brand" href="#/">
-    <img class="brand-logo" src="./concord-logo.png" alt="Concord Group">
-    <span>FOCI-Screener</span>
+  <a class="brand" href="#/" aria-label="Concord Group: Contract Screener, home">
+    <img class="brand-logo" src="./concord-logo.png" alt="">
+    <span class="brand-text" aria-hidden="true"><span class="brand-concord">CONCORD</span>
+      <span class="brand-product">Contract Screener</span></span>
   </a>
 
   <form class="searchbar" id="search-form" role="search">

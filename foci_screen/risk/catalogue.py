@@ -182,10 +182,10 @@ def basis_lines(signal: dict) -> list[str]:
     if rule and not lines:
         lines.append("Regulation: none on its own; it points to a document to read.")
     if rule:
-        lines.append(f"Screen rule: {rule_id} (FOCI-Screener Rules page), which fires "
+        lines.append(f"Screen rule: {rule_id} (Contract Screener Rules page), which fires "
                      f"when {rule.fires}.")
     elif rule_id:
-        lines.append(f"Screen rule: {rule_id} (FOCI-Screener Rules page).")
+        lines.append(f"Screen rule: {rule_id} (Contract Screener Rules page).")
     return lines
 
 

@@ -1,4 +1,4 @@
-# Moving FOCI-Screener to Google Cloud
+# Moving Contract Screener to Google Cloud
 
 > **Not the current plan.** The site is deployed on Vercel with Supabase —
 > [docs/VERCEL.md](VERCEL.md) — and the Render site is retired, so there is nothing to move.
@@ -183,7 +183,7 @@ The website runs as its own account, allowed to do two things: reach the databas
 those secrets. The last command lets Google's build service deploy what it builds.
 
 ```bash
-gcloud iam service-accounts create foci-run --display-name="FOCI-Screener on Cloud Run"
+gcloud iam service-accounts create foci-run --display-name="Contract Screener on Cloud Run"
 for ROLE in roles/cloudsql.client roles/secretmanager.secretAccessor; do
   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
     --member="serviceAccount:$RUN_SA" --role="$ROLE" --condition=None
@@ -211,7 +211,7 @@ DB_USER: "foci"
 DB_NAME: "foci"
 FOCI_INPROCESS_SCREENS: "true"
 ALERTS_PAUSED: "true"
-FOCI_USER_AGENT: "FOCI-Screener (your.name@your-organisation.com)"
+FOCI_USER_AGENT: "Contract Screener (your.name@your-organisation.com)"
 EOF
 ```
 

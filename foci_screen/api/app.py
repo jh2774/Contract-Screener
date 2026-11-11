@@ -739,11 +739,11 @@ def verify_address(token: str) -> HTMLResponse:
         return _link_page("Link not valid",
                           "<p>This confirmation link has expired or has already been "
                           "used. Sign in and choose “Send the link again” to get a new "
-                          "one.</p><p><a href=\"/\">Go to FOCI-Screener</a></p>", 404)
+                          "one.</p><p><a href=\"/\">Go to Contract Screener</a></p>", 404)
     store.mark_email_verified(row["user_id"])
     return _link_page("Address confirmed",
                       "<p>Thank you — your email address is confirmed.</p>"
-                      "<p><a href=\"/\">Continue to FOCI-Screener</a></p>")
+                      "<p><a href=\"/\">Continue to Contract Screener</a></p>")
 
 
 @app.post("/v1/me/verify", tags=["accounts"])
@@ -2625,7 +2625,7 @@ def test_subscription(subscription_id: str, request: Request,
     sub = store.alert_subscription(subscription_id)
     if not sub:
         raise HTTPException(404, "No such alert list.")
-    subject = f"FOCI-Screener: test alert for \"{sub['name']}\""
+    subject = f"Contract Screener: test alert for \"{sub['name']}\""
     if not trusted:
         last = next((d for d in store.alert_deliveries(subscription_id, limit=10)
                      if d["subject"] == subject), None)
@@ -2640,7 +2640,7 @@ def test_subscription(subscription_id: str, request: Request,
             "confirm; alerts, and tests, go to those that have."
             if consent.waiting(store, sub) else
             "Nobody on this list can be emailed: everyone on it has unsubscribed.")}
-    intro = (f"This is a test from FOCI-Screener. You are on the \"{sub['name']}\" alert "
+    intro = (f"This is a test from Contract Screener. You are on the \"{sub['name']}\" alert "
              f"list, which watches {len(sub['companies'])} compan"
              f"{'y' if len(sub['companies']) == 1 else 'ies'}. When one of them changes, "
              f"an email like this will say what changed and where to look.\n\n")
@@ -2730,7 +2730,7 @@ def unsubscribe_page(token: str) -> HTMLResponse:
             f"<button type=\"submit\">Subscribe again</button></form>")
     return _link_page(
         "Stop these alerts?",
-        f"<p>Stop sending FOCI-Screener alerts for “{name}” to {who}?</p>"
+        f"<p>Stop sending Contract Screener alerts for “{name}” to {who}?</p>"
         f'<form method="post" action="/u/{e(token)}">'
         f'<input type="hidden" name="List-Unsubscribe" value="One-Click">'
         f'<button type="submit">Unsubscribe</button></form>'
@@ -2808,7 +2808,7 @@ def _confirm_page(token: str, row: dict, sub: dict | None, done: bool) -> HTMLRe
             f"unsubscribe.</p>")
     return _link_page(
         "Confirm email alerts",
-        f"<p>Start sending FOCI-Screener alerts for “{name}” to {who}? An email arrives "
+        f"<p>Start sending Contract Screener alerts for “{name}” to {who}? An email arrives "
         f"when something changes for the companies it watches.</p>"
         f'<form method="post" action="/alerts/confirm/{e(token)}">'
         f'<button type="submit">Confirm alerts</button></form>'
@@ -3752,7 +3752,7 @@ def _asset_fingerprint(*names: str) -> str:
 
 
 if _WEB_DIR.is_dir():
-    ASSET_VERSION = _asset_fingerprint("app.js", "styles.css")
+    ASSET_VERSION = _asset_fingerprint("app.js", "styles.css", "intro.js")
 
     @app.get("/", include_in_schema=False)
     @app.get("/index.html", include_in_schema=False)
@@ -3767,7 +3767,8 @@ if _WEB_DIR.is_dir():
         """
         html = (_WEB_DIR / "index.html").read_text(encoding="utf-8")
         html = (html.replace("./app.js", f"./app.js?v={ASSET_VERSION}")
-                    .replace("./styles.css", f"./styles.css?v={ASSET_VERSION}"))
+                    .replace("./styles.css", f"./styles.css?v={ASSET_VERSION}")
+                    .replace("./intro.js", f"./intro.js?v={ASSET_VERSION}"))
         return HTMLResponse(html, headers={
             "Cache-Control": "no-cache, must-revalidate",
         })

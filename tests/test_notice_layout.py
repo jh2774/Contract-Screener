@@ -213,7 +213,7 @@ def test_each_flag_reads_why_details_source_reference_basis():
     basis = "\n".join(block[block.index(next(x for x in block if "Basis:" in x)):])
     assert "Regulation: 32 CFR 117.11 (foreign ownership, control or influence of a " \
            "cleared contractor) https://www.ecfr.gov/current/title-32/section-117.11" in basis
-    assert "Screen rule: FOCI-OWNER-01 (FOCI-Screener Rules page), which fires when a " \
+    assert "Screen rule: FOCI-OWNER-01 (Contract Screener Rules page), which fires when a " \
            "holder of 5% or more" in basis
     assert "correlation |" not in text and "composite score" not in text
     assert "SEC filings read: those of Amentum Holdings, Inc., its parent." in text

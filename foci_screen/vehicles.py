@@ -396,7 +396,7 @@ def alert_items(store, watch: dict, base_url: str = "", since: str = "") -> list
         links = [("The filing on EDGAR", filing_url(row["cik"], row["accession"])),
                  ("Everything this fund has filed", company_url(row["cik"]))]
         if base_url:
-            links.append(("The contractor in FOCI-Screener",
+            links.append(("The contractor in Contract Screener",
                           f"{base_url.rstrip('/')}/#/entity/{key}"))
         # Fund names end in "L.P." often enough that the sentence's own full
         # stop would double it.

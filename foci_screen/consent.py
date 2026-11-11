@@ -153,14 +153,14 @@ def ask(store, mailer, subscription: dict, row: dict, base_url: str) -> tuple[st
 
 def request_email(name: str, url: str, base_url: str) -> tuple[str, str, str]:
     """(subject, text, html) of the one email an unconfirmed address gets."""
-    site = urlsplit(base_url).netloc or base_url or "FOCI-Screener"
+    site = urlsplit(base_url).netloc or base_url or "Contract Screener"
     subject = f"Confirm: email alerts for \"{name}\""
     what = ("The list sends an email when something changes for the companies it "
             "watches: a new fund or a change in foreign ownership at an investment "
             "firm, a contractor raising money privately (a Form D filing), a new fund "
             "named after a contractor, or a contractor being flagged. Each email says "
             "what changed and where to look.")
-    text = (f"Someone added this address to \"{name}\", an alert list on FOCI-Screener "
+    text = (f"Someone added this address to \"{name}\", an alert list on Contract Screener "
             f"({site}).\n\n{what}\n\nTo start receiving them, confirm here:\n{url}\n\n"
             f"If you were not expecting this, ignore it. Nothing more will be sent to "
             f"you unless you confirm.")
@@ -169,7 +169,7 @@ def request_email(name: str, url: str, base_url: str) -> tuple[str, str, str]:
         '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;'
         'line-height:1.5;color:#1c1c1c;max-width:600px">'
         f"<p>Someone added this address to <strong>{e(name)}</strong>, an alert list on "
-        f"FOCI-Screener ({e(site)}).</p><p>{e(what)}</p>"
+        f"Contract Screener ({e(site)}).</p><p>{e(what)}</p>"
         f'<p><a href="{e(url)}" style="display:inline-block;background:#c8a24a;color:#1c1c1c;'
         f'padding:9px 16px;border-radius:4px;text-decoration:none">Confirm alerts</a></p>'
         '<p style="color:#777;font-size:13px">If you were not expecting this, ignore it. '

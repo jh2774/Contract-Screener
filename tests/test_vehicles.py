@@ -431,7 +431,7 @@ def test_history_is_never_an_alert(store):
     assert item["detail"].startswith("It reports raising $8.0 million from 1 investor (Form D")
     assert "Run by: Dana Reyes (Managing Member)." in item["detail"]
     assert "name only" in item["explainer"] and item["where"].startswith("Form D, Item 13")
-    assert dict(item["links"])["The contractor in FOCI-Screener"] == \
+    assert dict(item["links"])["The contractor in Contract Screener"] == \
         "https://site.example/#/entity/UEI777"
 
 

@@ -585,9 +585,39 @@ def test_web_ui_is_served(client):
     c, _ = client
     r = c.get("/")
     assert r.status_code == 200
-    assert "FOCI-Screener" in r.text
+    assert "Contract Screener" in r.text
     assert c.get("/app.js").status_code == 200
     assert c.get("/styles.css").status_code == 200
+    assert c.get("/intro.js").status_code == 200
+
+
+def test_the_intro_steps_aside(client):
+    """The first-load intro plays once a tab, never for a reader who has asked
+    for less motion, ends on any key, click or scroll, and is loaded before
+    the page is drawn so the page does not show for a moment first."""
+    c, _ = client
+    html = c.get("/").text
+    assert html.index("./intro.js") < html.index("<body>")
+    js = c.get("/intro.js").text
+    assert "prefers-reduced-motion: reduce" in js
+    assert "sessionStorage" in js
+    for name in ("keydown", "pointerdown", "wheel", "touchstart"):
+        assert f'"{name}"' in js
+    assert "GLOBE_MS = 2000" in js
+
+
+def test_the_site_is_contract_screener(client):
+    """Renamed from FOCI-Screener (11 Nov 2026); the header's Concord shield
+    and the names beside it are read as one name by a screen reader."""
+    c, _ = client
+    html = c.get("/").text
+    assert "<title>Contract Screener</title>" in html
+    assert "FOCI-Screener" not in html and "FOCI-Screener" not in c.get("/app.js").text
+    assert 'aria-label="Concord Group: Contract Screener, home"' in html
+    assert '<img class="brand-logo" src="./concord-logo.png" alt="">' in html
+    # The welcome page's globe is the intro's, mounted for as long as the page is open.
+    assert "ContractGlobe.mount(" in c.get("/app.js").text
+    assert "window.ContractGlobe" in c.get("/intro.js").text
 
 
 def test_the_shell_is_always_revalidated(client):
@@ -609,22 +639,26 @@ def test_asset_urls_carry_a_fingerprint(client):
     html = c.get("/").text
     assert "./app.js?v=" in html
     assert "./styles.css?v=" in html
-    # Same fingerprint for both: one build, one version of the pair.
-    assert html.count("?v=") == 2
+    assert "./intro.js?v=" in html
+    # Same fingerprint for all three: one build, one version of the set.
+    assert html.count("?v=") == 3
+    assert len({part.split('"')[0] for part in html.split("?v=")[1:]}) == 1
 
 
 def test_the_fingerprint_follows_the_asset_contents(client, tmp_path):
     """The version number will not do — two deploys usually share one."""
     c, app_module = client
-    before = app_module._asset_fingerprint("app.js", "styles.css")
+    before = app_module._asset_fingerprint("app.js", "styles.css", "intro.js")
 
     web = tmp_path / "web"
     web.mkdir()
     (web / "app.js").write_text("// something new", encoding="utf-8")
     app_module._WEB_DIR = web
-    after = app_module._asset_fingerprint("app.js", "styles.css")
+    after = app_module._asset_fingerprint("app.js", "styles.css", "intro.js")
+    (web / "intro.js").write_text("// a new intro", encoding="utf-8")
+    again = app_module._asset_fingerprint("app.js", "styles.css", "intro.js")
 
-    assert before != after
+    assert before != after != again
     assert len(after) == 12
 
 

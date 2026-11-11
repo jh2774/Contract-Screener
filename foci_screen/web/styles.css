@@ -1,83 +1,86 @@
-/* Concord's colours: its #1c1c1c, and the gold of its logo as the one accent —
-   buttons, links, the chart line, the focus ring. Blue is left to mean "low".
+/* An ASCII terminal: black and white, everything in a monospace face, boxes
+   with square corners, and the amber of Concord's logo as the one accent —
+   buttons, links, the chart line, the focus ring. Risk runs from red (critical)
+   to blue (low), always with its word, so colour is never the only signal.
 
-   Dark by default, light where the device asks for it or the reader picks it
+   Black by default, white where the device asks for it or the reader picks it
    (the header's theme button, remembered in this browser as data-theme). The
-   header stays dark in both: the Concord logo is white and gold, and has no
+   header stays black in both: the Concord logo is white and amber, and has no
    version for a light background. */
 :root {
   color-scheme: dark;
+  accent-color: #c8a24a;
 
-  --bg: #1c1c1c;
-  --surface: #252525;
-  --surface-2: #2e2e2e;
-  --border: #3a3a3a;
-  --text: #e8ecf1;
-  --muted: #9aa5b1;
-  --accent: #c8a24a;          /* Concord gold */
-  --accent-text: #e3c777;     /* gold for words and links on a dark page */
-  --on-accent: #1c1c1c;       /* text on a gold button: white on gold is unreadable */
-  --accent-soft: #3a3220;
+  --bg: #000000;
+  --surface: #000000;
+  --surface-2: #141414;
+  --border: #5e5e5e;          /* 3.3:1 on black: a field's edge must show */
+  --text: #f2f2f2;
+  --muted: #a3a3a3;
+  --accent: #c8a24a;          /* Concord amber */
+  --accent-text: #e3c777;     /* amber for words and links on black */
+  --on-accent: #000000;       /* text on an amber fill: white on amber is unreadable */
+  --accent-soft: #1f1f1f;
   --focus: #c8a24a;
   --link: #e3c777;
 
-  --critical: #f2685f;
-  --high: #f0913f;
-  --medium: #d9b23c;
-  --low: #6ba4e8;
-  --info: #8b96a3;
+  --critical: #ff5c5c;
+  --high: #ff9147;
+  --medium: #f2d94e;
+  --low: #5ea2ff;
+  --info: #9a9a9a;
 
-  --radius: 10px;
-  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --radius: 0;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --bg: #f6f4ef;
+    --bg: #ffffff;
     --surface: #ffffff;
-    --surface-2: #efece4;
-    --border: #dcd6c8;
-    --text: #1c1c1c;
-    --muted: #5d636b;
-    /* Concord's gold fills buttons and charts on a light page too; words, links
-       and the focus ring take a deeper gold, which reads against white. */
+    --surface-2: #f2f2f2;
+    --border: #8f8f8f;
+    --text: #000000;
+    --muted: #555555;
+    /* Concord's amber fills buttons and charts on a white page too; words, links
+       and the focus ring take a deeper amber, which reads against white. */
     --accent: #c8a24a;
     --accent-text: #7a5c14;
-    --on-accent: #1c1c1c;
-    --accent-soft: #f3ead3;
+    --on-accent: #000000;
+    --accent-soft: #ececec;
     --focus: #7a5c14;
     --link: #7a5c14;
 
-    --critical: #c9372c;
-    --high: #c2621a;
-    --medium: #a07c0e;
-    --low: #2f6fbf;
-    --info: #6b7480;
+    --critical: #c62828;
+    --high: #b84a00;
+    --medium: #7d6400;
+    --low: #1f5fbf;
+    --info: #5f5f5f;
   }
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f4ef;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #efece4;
-  --border: #dcd6c8;
-  --text: #1c1c1c;
-  --muted: #5d636b;
-  /* Concord's gold fills buttons and charts on a light page too; words, links
-     and the focus ring take a deeper gold, which reads against white. */
+  --surface-2: #f2f2f2;
+  --border: #8f8f8f;
+  --text: #000000;
+  --muted: #555555;
+  /* Concord's amber fills buttons and charts on a white page too; words, links
+     and the focus ring take a deeper amber, which reads against white. */
   --accent: #c8a24a;
   --accent-text: #7a5c14;
-  --on-accent: #1c1c1c;
-  --accent-soft: #f3ead3;
+  --on-accent: #000000;
+  --accent-soft: #ececec;
   --focus: #7a5c14;
   --link: #7a5c14;
 
-  --critical: #c9372c;
-  --high: #c2621a;
-  --medium: #a07c0e;
-  --low: #2f6fbf;
-  --info: #6b7480;
+  --critical: #c62828;
+  --high: #b84a00;
+  --medium: #7d6400;
+  --low: #1f5fbf;
+  --info: #5f5f5f;
 }
 
 * { box-sizing: border-box; }
@@ -91,8 +94,11 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font: 13.5px/1.55 var(--mono);
+  caret-color: var(--accent);
 }
+
+::selection { background: var(--accent); color: var(--on-accent); }
 
 a { color: var(--link); text-decoration: none; }
 a:focus-visible, button:focus-visible, summary:focus-visible {
@@ -105,21 +111,22 @@ a:hover { text-decoration: underline; }
 
 .topbar {
   color-scheme: dark;
-  --bg: #1c1c1c;
-  --surface: #252525;
-  --surface-2: #2e2e2e;
-  --border: #3a3a3a;
-  --text: #e8ecf1;
-  --muted: #9aa5b1;
+  --bg: #000000;
+  --surface: #000000;
+  --surface-2: #141414;
+  --border: #5e5e5e;
+  --text: #f2f2f2;
+  --muted: #a3a3a3;
   --accent: #c8a24a;
   --accent-text: #e3c777;
+  --on-accent: #000000;
   --focus: #c8a24a;
   --link: #ffffff;
   color: var(--text);
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 10px 20px;
+  gap: 8px 20px;
+  padding: 10px 20px 8px;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   position: sticky;
@@ -131,24 +138,31 @@ a:hover { text-decoration: underline; }
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-weight: 650;
+  gap: 10px;
   color: var(--text);
-  letter-spacing: -0.01em;
 }
 .brand:hover { text-decoration: none; }
 
+/* The Concord shield: the left of concord-logo.png, whose CONCORD wordmark
+   the text beside it stands in for. The two lines of text stand a little
+   shorter than the shield. */
 .brand-logo {
   display: block;
-  height: 34px;
-  width: auto;
+  flex: none;
+  height: 48px;
+  width: 42px;
+  object-fit: cover;
+  object-position: 0 50%;
 }
+.brand-text { display: flex; flex-direction: column; gap: 2px; }
+.brand-concord { font-weight: 700; letter-spacing: 0.18em; font-size: 19px; line-height: 22px; }
+.brand-product { color: var(--muted); font-size: 14.5px; line-height: 18px; }
 
 .searchbar {
   display: flex;
-  flex: 1 1 380px;
+  flex: 1 1 300px;
   gap: 8px;
-  min-width: 260px;
+  min-width: 220px;
   position: relative;      /* anchors the suggestion list */
 }
 
@@ -181,9 +195,7 @@ a:hover { text-decoration: underline; }
 .suggest-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
                  white-space: nowrap; }
 .suggest-kind {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 11.5px;
   color: var(--accent-text);
   white-space: nowrap;
 }
@@ -191,9 +203,8 @@ a:hover { text-decoration: underline; }
 .suggest-foot { padding: 6px 10px; font-size: 11.5px; border-top: 1px solid var(--border); }
 .suggest-group {
   padding: 8px 10px 4px;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--muted);
 }
 .suggest-row mark { background: none; color: var(--accent-text); font-weight: 650; }
@@ -206,18 +217,14 @@ a:hover { text-decoration: underline; }
 }
 
 /* Recent searches on the dashboard. */
-.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; }
-.chip {
-  display: inline-block; padding: 5px 12px; border: 1px solid var(--border);
-  border-radius: 20px; background: var(--surface-2); font-size: 13px;
-}
-.chip:hover { border-color: var(--accent); text-decoration: none; }
+.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 0; margin: 0; }
+.chip { font-size: 13px; }
 
 /* Everything screened, folded away on the dashboard. */
 details.everything {
   margin: 16px 0;
   padding: 12px 16px;
-  border: 1px dashed var(--border);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 details.everything > summary { cursor: pointer; font-weight: 600; }
@@ -241,34 +248,57 @@ details.everything[open] > summary { margin-bottom: 4px; }
   outline-offset: -1px;
 }
 
+/* A button reads as a terminal's: [ Label ], white on black, and inverts on
+   hover. The one main action is a solid amber block. */
 button {
   font: inherit;
   cursor: pointer;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  border-radius: 0;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text);
-  padding: 8px 14px;
+  padding: 6px 8px;
 }
-button:hover { border-color: var(--accent); }
+button::before, a.button::before { content: "[ "; color: var(--muted); }
+button::after, a.button::after { content: " ]"; color: var(--muted); }
+button:hover { background: var(--text); color: var(--bg); border-color: var(--text); }
+button:hover::before, button:hover::after,
+a.button:hover::before, a.button:hover::after { color: inherit; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-button.ghost { background: transparent; }
+button.primary::before, button.primary::after { color: inherit; }
+button.primary:hover { background: var(--text); border-color: var(--text); color: var(--bg); }
+button.ghost { color: var(--muted); }
+button:disabled { opacity: 0.5; cursor: default; }
+button:disabled:hover { background: transparent; color: var(--text); border-color: transparent; }
 button.linkish {
   border: none; background: none; color: var(--link); padding: 6px 4px;
 }
+button.linkish::before, button.linkish::after { content: none; }
+button.linkish:hover { background: none; color: var(--accent-text); text-decoration: underline; }
 /* A link that does what a button looks like it does: go to a page. */
 a.button {
   display: inline-block;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  border-radius: 0;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text);
-  padding: 8px 14px;
+  padding: 6px 8px;
 }
-a.button:hover { border-color: var(--accent); text-decoration: none; }
+a.button:hover { background: var(--text); color: var(--bg); text-decoration: none; }
 a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+a.button.primary::before, a.button.primary::after { color: inherit; }
 
-.topnav { display: flex; align-items: center; gap: 14px; }
+/* The links are the header's second row, a menu bar under the logo and search,
+   so the frozen header stays two rows deep however wide the window. */
+.topnav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 2px 18px;
+  font-size: 12.5px;
+}
+.topnav button.linkish { padding: 2px 0; }
 /* The signed-in address is the account button's label; a long one is cut
    short, never allowed to push the header wider. The full one is its title. */
 /* In the dark header: the nav and its buttons stay white, gold on hover. */
@@ -295,14 +325,8 @@ a.button.primary { background: var(--accent); border-color: var(--accent); color
 
 .badge {
   display: inline-block;
-  min-width: 18px;
-  padding: 1px 6px;
-  border-radius: 9px;
-  background: var(--critical);
-  color: #fff;
-  font-size: 11px;
+  color: var(--critical);
   font-weight: 700;
-  text-align: center;
 }
 
 /* -------------------------------------------------------------------- main */
@@ -313,10 +337,10 @@ main {
   padding: 24px 20px 60px;
 }
 
-h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.02em; }
-h2 { font-size: 15px; margin: 0 0 12px; letter-spacing: -0.01em; }
-h3 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase;
-     letter-spacing: 0.06em; color: var(--muted); font-weight: 650; }
+h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+h1::before { content: "> "; color: var(--accent); }
+h2 { font-size: 15px; margin: 0 0 12px; }
+h3 { font-size: 13.5px; margin: 0 0 8px; color: var(--text); font-weight: 700; }
 
 .muted { color: var(--muted); }
 .mono { font-family: var(--mono); font-size: 12.5px; }
@@ -324,12 +348,13 @@ h3 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase;
 .page-head { margin-bottom: 20px; }
 .page-head .sub { color: var(--muted); font-size: 13px; }
 
+/* A box: a solid line, square corners, its title inside. */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 0;
   padding: 16px;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 .grid { display: grid; gap: 16px; }
@@ -340,40 +365,38 @@ h3 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase;
 /* ------------------------------------------------------------------ stats */
 
 .stat { text-align: left; }
-.stat .value { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
-.stat .label { color: var(--muted); font-size: 12px; text-transform: uppercase;
-               letter-spacing: 0.05em; }
+.stat .value { font-size: 24px; font-weight: 700; }
+.stat .label { color: var(--muted); font-size: 12.5px; }
 
 /* --------------------------------------------------------------- severity */
 
+/* A rating is its word in brackets, in its colour: [CRITICAL] … [LOW]. Text on
+   black rather than white on a fill, so it reads at 11px in both themes. */
 .sev {
   display: inline-block;
-  padding: 2px 8px;
-  border-radius: 20px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #fff;
   white-space: nowrap;
 }
-.sev-critical { background: var(--critical); }
-.sev-high     { background: var(--high); }
-.sev-medium   { background: var(--medium); }
-.sev-low      { background: var(--low); }
-.sev-info     { background: var(--info); }
-.sev-none     { background: var(--surface-2); color: var(--muted); }
+.sev::before { content: "["; }
+.sev::after { content: "]"; }
+.sev-critical { color: var(--critical); }
+.sev-high     { color: var(--high); }
+.sev-medium   { color: var(--medium); }
+.sev-low      { color: var(--low); }
+.sev-info     { color: var(--info); }
+.sev-none     { color: var(--muted); font-weight: 400; }
 
 /* ----------------------------------------------------------------- tables */
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th {
   text-align: left;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 12.5px;
   color: var(--muted);
-  font-weight: 650;
+  font-weight: 700;
   padding: 6px 10px 6px 0;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
@@ -441,14 +464,12 @@ td.num + td, th.num + th { padding-left: 18px; }
 
 .bar-track {
   background: var(--surface-2);
-  border-radius: 4px;
   height: 14px;
   overflow: hidden;
 }
 
 .bar-fill {
   height: 100%;
-  border-radius: 4px;
   min-width: 2px;
   transition: width 0.25s ease;
 }
@@ -467,16 +488,14 @@ td.num + td, th.num + th { padding-left: 18px; }
 /* ------------------------------------------------------------------- misc */
 
 .pill {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 20px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  font-size: 11.5px;
+  display: inline;
+  font-size: 12.5px;
   color: var(--muted);
-  margin: 2px 4px 2px 0;
+  margin: 0 6px 0 2px;
 }
-.pill.warn { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.pill::before { content: "("; }
+.pill::after { content: ")"; }
+.pill.warn { color: var(--accent-text); }
 
 .tabs { display: flex; gap: 4px; margin-bottom: 16px; flex-wrap: wrap; }
 
@@ -616,7 +635,7 @@ tr.rule-off .rule-toggle { opacity: 1; }
   flex-wrap: wrap;
   margin-top: 10px;
   padding-top: 9px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 .verdict-btn { padding: 3px 10px; font-size: 12px; }
 .verdict-btn:disabled { opacity: 0.5; cursor: default; }
@@ -699,7 +718,6 @@ tr.rule-off .rule-toggle { opacity: 1; }
   color: #fff;
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.03em;
   border-radius: 3px;
   padding: 0 5px;
   margin-right: 7px;
@@ -767,3 +785,84 @@ dialog input {
 .about ol { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
 .about li { margin-bottom: 6px; }
 .about strong { color: var(--text); }
+
+/* ------------------------------------------------------------------ ascii */
+
+/* Square corners everywhere, inline styles included: a box drawn in characters
+   has no curves. */
+*, *::before, *::after { border-radius: 0 !important; }
+
+input, select, textarea, button, pre, code, kbd, samp, strong, b, th { font-family: inherit; }
+pre, code, kbd, samp { font-size: inherit; }
+
+/* The first-load intro (intro.js): black over everything until its canvas is
+   up, then the canvas, which uncovers the page as its ripple passes. */
+html.intro-cover::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: #000;
+  z-index: 9998;
+}
+.intro-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 9999;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+.intro-canvas.done { opacity: 0; }
+
+/* ------------------------------------------------------------ the welcome */
+
+/* The welcome page: the turning earth (intro.js, ContractGlobe) as its
+   centrepiece, framed with a mark at each corner, and the search under it as
+   a prompt. */
+.hero {
+  position: relative;
+  border: 1px solid var(--border);
+  padding: 8px 20px 28px;
+  margin-bottom: 24px;
+  text-align: center;
+}
+.hero .corner { position: absolute; width: 9px; height: 9px; color: var(--accent);
+                font: 400 13px/9px var(--mono); }
+.hero .corner::before { content: "+"; }
+.hero .tl { left: -5px; top: -5px; }
+.hero .tr { right: -5px; top: -5px; }
+.hero .bl { left: -5px; bottom: -4px; }
+.hero .br { right: -5px; bottom: -4px; }
+.hero-globe { height: min(440px, 62vh); margin: 0 auto; max-width: 720px; }
+.globe-canvas { display: block; width: 100%; height: 100%; }
+.hero h1 { font-size: 26px; margin: 4px 0 6px; }
+.hero h1::before { content: none; }
+.hero-sub { color: var(--muted); margin: 0 auto 18px; max-width: 62ch; }
+.hero-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  padding: 4px 4px 4px 12px;
+  background: var(--bg);
+}
+.hero-search:focus-within { border-color: var(--accent); }
+.hero-prompt { color: var(--accent); font-weight: 700; }
+.hero-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  padding: 8px 4px;
+}
+.hero-search input:focus { outline: none; }
+.hero-links { color: var(--muted); font-size: 13px; margin: 14px 0 0; }
+@media (max-width: 720px) {
+  .hero { padding: 6px 12px 20px; }
+  .hero-globe { height: 300px; }
+}

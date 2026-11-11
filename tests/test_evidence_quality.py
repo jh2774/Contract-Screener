@@ -157,7 +157,7 @@ def test_the_officers_notice_names_sources_and_says_what_was_not_checked():
     assert ("Basis:       Regulation: 32 CFR 117.11 (foreign ownership, control or "
             "influence of a cleared contractor) https://www.ecfr.gov/current/title-32/"
             "section-117.11") in text
-    assert "Screen rule: FOCI-MENTION-01 (FOCI-Screener Rules page)" in text
+    assert "Screen rule: FOCI-MENTION-01 (Contract Screener Rules page)" in text
     assert "SOURCES NOT FULLY CHECKED\n  - USPTO patent liens: not checked" in text
     assert render.has_disclaimer(text), "the limitations statement is unchanged"
 

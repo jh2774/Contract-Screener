@@ -128,7 +128,7 @@ def test_brevo_gets_one_message_per_recipient(monkeypatch):
     first = post.calls[0]
     assert first["headers"]["api-key"] == KEY
     assert first["body"] == {
-        "sender": {"name": "FOCI-Screener", "email": "alerts@concord.example"},
+        "sender": {"name": "Contract Screener", "email": "alerts@concord.example"},
         "to": [{"email": "ko@agency.gov"}], "subject": "Subject",
         "textContent": "Plain body", "htmlContent": "<p>HTML body</p>"}
     assert post.calls[1]["body"]["to"] == [{"email": "KO2@navy.mil"}]
@@ -141,7 +141,7 @@ def test_resend_is_spoken_to_in_its_own_shape(monkeypatch):
     [call] = post.calls
     assert call["url"] == RESEND_URL
     assert call["headers"]["Authorization"] == "Bearer re_not_real"
-    assert call["body"] == {"from": "FOCI-Screener <alerts@concord.example>",
+    assert call["body"] == {"from": "Contract Screener <alerts@concord.example>",
                             "to": ["ko@agency.gov"], "subject": "Subject", "text": "Body"}
 
 

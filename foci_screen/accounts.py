@@ -183,30 +183,30 @@ INVITE_HOURS = 7 * 24
 RESEND_SECONDS = 120
 ROLES = ("owner", "member")
 
-FOOTER = ("\n\n—\nFOCI-Screener. If you did not expect this email, you can ignore "
+FOOTER = ("\n\n—\nContract Screener. If you did not expect this email, you can ignore "
           "it; nothing changes unless the link is used.")
 
 
 def reset_email(link: str) -> tuple[str, str]:
-    return ("Reset your FOCI-Screener password",
+    return ("Reset your Contract Screener password",
             "Someone — hopefully you — asked to reset the password for this address "
-            "on FOCI-Screener.\n\n"
+            "on Contract Screener.\n\n"
             f"Choose a new password here (the link works once, for {RESET_HOURS} hour):"
             f"\n{link}\n\n"
             "Resetting signs the account out everywhere it is signed in." + FOOTER)
 
 
 def verify_email(link: str, organisation: str) -> tuple[str, str]:
-    return ("Confirm your email address for FOCI-Screener",
-            f"You created a FOCI-Screener account for \"{organisation}\".\n\n"
+    return ("Confirm your email address for Contract Screener",
+            f"You created a Contract Screener account for \"{organisation}\".\n\n"
             f"Confirm this is your address (the link lasts {VERIFY_HOURS // 24} days):"
             f"\n{link}\n\n"
             "Confirming lets a forgotten password be reset by email." + FOOTER)
 
 
 def invite_email(link: str, organisation: str, inviter: str) -> tuple[str, str]:
-    return (f"{inviter} invited you to {organisation} on FOCI-Screener",
-            f"{inviter} has invited you to join \"{organisation}\" on FOCI-Screener, "
+    return (f"{inviter} invited you to {organisation} on Contract Screener",
+            f"{inviter} has invited you to join \"{organisation}\" on Contract Screener, "
             f"a tool that screens federal contractors for foreign ownership and "
             f"intellectual-property risk using public records.\n\n"
             f"Accept, and choose a password (the link lasts {INVITE_HOURS // 24} days):"
