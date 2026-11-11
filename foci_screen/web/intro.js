@@ -290,10 +290,15 @@
         window.requestAnimationFrame(tick);
       }
       fit();
+      // The first frame now, not at the browser's next one: a tab in the
+      // background gives no frames, and the globe would stand blank until it did.
+      colours();
+      inkAt = start;
+      draw(start);
       if (window.ResizeObserver) {
         new ResizeObserver(function () { fit(); inkAt = -1e9; draw(performance.now()); }).observe(host);
       }
-      if (reduce) { colours(); draw(start); return; }
+      if (reduce) return;
       window.requestAnimationFrame(tick);
     }
   };

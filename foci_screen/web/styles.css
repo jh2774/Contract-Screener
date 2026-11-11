@@ -158,13 +158,23 @@ a:hover { text-decoration: underline; }
 .brand-concord { font-weight: 700; letter-spacing: 0.18em; font-size: 19px; line-height: 22px; }
 .brand-product { color: var(--muted); font-size: 14.5px; line-height: 18px; }
 
+/* At the right of the header's first row, no longer than it needs to be, its
+   [ Search ] button exactly as tall as the field. */
 .searchbar {
   display: flex;
-  flex: 1 1 300px;
+  align-items: stretch;
+  flex: 0 1 540px;
+  margin-left: auto;
   gap: 8px;
   min-width: 220px;
   position: relative;      /* anchors the suggestion list */
 }
+.searchbar button {
+  border: 1px solid var(--border);
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.searchbar button:hover { border-color: var(--text); }
 
 /* Suggestions while typing. Anchored to the input, above everything, and
    never tall enough to cover the page it is helping you search. */
@@ -289,14 +299,17 @@ a.button.primary { background: var(--accent); border-color: var(--accent); color
 a.button.primary::before, a.button.primary::after { color: inherit; }
 
 /* The links are the header's second row, a menu bar under the logo and search,
-   so the frozen header stays two rows deep however wide the window. */
+   centred and spread out, so the frozen header stays two rows deep however
+   wide the window. */
 .topnav {
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
   flex-basis: 100%;
-  gap: 2px 18px;
-  font-size: 12.5px;
+  gap: 4px 34px;
+  padding: 2px 0;
+  font-size: 13px;
 }
 .topnav button.linkish { padding: 2px 0; }
 /* The signed-in address is the account button's label; a long one is cut
@@ -316,8 +329,8 @@ a.button.primary::before, a.button.primary::after { color: inherit; }
    scrolls away with the page rather than covering a third of it. */
 @media (max-width: 720px) {
   .topbar { position: static; gap: 10px; padding: 10px 16px; }
-  .searchbar { flex-basis: 100%; min-width: 0; }
-  .topnav { flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+  .searchbar { flex-basis: 100%; min-width: 0; margin-left: 0; }
+  .topnav { flex-wrap: wrap; justify-content: flex-start; gap: 2px 16px; min-width: 0; }
   .topnav a { padding: 4px 0; }
   #account-button { max-width: 100%; padding-left: 0; }
   main { padding: 20px 16px 48px; }
@@ -827,13 +840,14 @@ html.intro-cover::before {
   margin-bottom: 24px;
   text-align: center;
 }
-.hero .corner { position: absolute; width: 9px; height: 9px; color: var(--accent);
-                font: 400 13px/9px var(--mono); }
-.hero .corner::before { content: "+"; }
-.hero .tl { left: -5px; top: -5px; }
-.hero .tr { right: -5px; top: -5px; }
-.hero .bl { left: -5px; bottom: -4px; }
-.hero .br { right: -5px; bottom: -4px; }
+/* An amber + at each corner of a frame (the hero, the dashboard's globe). */
+.corner { position: absolute; width: 9px; height: 9px; color: var(--accent);
+          font: 400 13px/9px var(--mono); }
+.corner::before { content: "+"; }
+.corner.tl { left: -5px; top: -5px; }
+.corner.tr { right: -5px; top: -5px; }
+.corner.bl { left: -5px; bottom: -4px; }
+.corner.br { right: -5px; bottom: -4px; }
 .hero-globe { height: min(440px, 62vh); margin: 0 auto; max-width: 720px; }
 .globe-canvas { display: block; width: 100%; height: 100%; }
 .hero h1 { font-size: 26px; margin: 4px 0 6px; }
@@ -865,4 +879,30 @@ html.intro-cover::before {
 @media (max-width: 720px) {
   .hero { padding: 6px 12px 20px; }
   .hero-globe { height: 300px; }
+}
+
+/* ---------------------------------------------------------- the dashboard */
+
+/* Signed in, the Overview is your own lists; the earth turns beside them,
+   framed like the welcome page's and kept in view as the lists scroll. It
+   goes above the lists on a narrow window, and on a phone is left out. */
+.dash {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 40%);
+  gap: 32px;
+  align-items: start;
+}
+.dash-main { grid-column: 1; grid-row: 1; }
+.dash-main > .page-head { margin-top: 4px; }
+.dash-aside { grid-column: 2; grid-row: 1; position: sticky; top: 128px; }
+.dash-frame { position: relative; border: 1px solid var(--border); padding: 8px; }
+.dash-globe { height: min(460px, calc(100vh - 190px)); min-height: 260px; }
+@media (max-width: 980px) {
+  .dash { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .dash-main, .dash-aside { grid-column: 1; grid-row: auto; }
+  .dash-aside { position: static; }
+  .dash-globe { height: 260px; min-height: 0; }
+}
+@media (max-width: 720px) {
+  .dash-aside { display: none; }
 }

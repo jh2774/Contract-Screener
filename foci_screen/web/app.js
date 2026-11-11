@@ -1327,6 +1327,15 @@ async function viewMyDashboard() {
   const where = account.workspace === "default" ? "on this site" : "in your workspace";
 
   view.innerHTML = `
+   <div class="dash">
+    <aside class="dash-aside" aria-hidden="true">
+      <div class="dash-frame">
+        <span class="corner tl"></span><span class="corner tr"></span>
+        <span class="corner bl"></span><span class="corner br"></span>
+        <div class="dash-globe" id="dash-globe"></div>
+      </div>
+    </aside>
+    <div class="dash-main">
     <div class="page-head">
       <h1>${first ? `Hello, ${esc(first)}` : "Your dashboard"}</h1>
       <div class="sub">What you have searched for, opened and screened.</div>
@@ -1378,8 +1387,13 @@ async function viewMyDashboard() {
     ${nothing ? "" : `<p class="muted" style="font-size:12.5px">Only you see this list.
       <button type="button" class="linkish" id="activity-clear">Clear it</button></p>`}
 
-    ${everythingSection(where)}`;
+    ${everythingSection(where)}
+    </div>
+   </div>`;
 
+  // The aside is first in the markup so it stands above the lists on a
+  // narrow window; on a wide one the grid puts it on the right.
+  if (window.ContractGlobe) window.ContractGlobe.mount(document.getElementById("dash-globe"));
   wireEverything();
   const clear = document.getElementById("activity-clear");
   if (clear) {
