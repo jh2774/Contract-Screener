@@ -1033,9 +1033,10 @@ class Store:
     # Screens asked for outside the screening times by someone who is not an
     # admin: kept as `scheduled` until the next one (api: _run_later).
     def runs_scheduled(self) -> list[dict]:
-        """Every tenant's screens waiting for a screening time, oldest first."""
-        return self._query("SELECT run_id, tenant_id, agency, params FROM runs WHERE"
-                           " status='scheduled' ORDER BY started_at, run_id")
+        """Every tenant's screens waiting for a screening time, oldest first.
+        `started_at`, while one waits, is when it was asked for."""
+        return self._query("SELECT run_id, tenant_id, agency, params, started_at FROM runs"
+                           " WHERE status='scheduled' ORDER BY started_at, run_id")
 
     def claim_scheduled_run(self, run_id: str) -> bool:
         """Move a waiting screen to the queue, unless another sweep has. Its

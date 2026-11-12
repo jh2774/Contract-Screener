@@ -175,15 +175,23 @@ leave it set to the admin key.
 
 To try it: **Actions** → **Daily alerts** → **Run workflow**.
 
-The same setting also drives **Scheduled screens**, which re-screens each active watchlist on
-the Watchlists page, one at a time, at the site's **screening times**: midnight and noon
-Eastern unless you say otherwise. It asks every hour; outside the hour after each screening
-time the site answers "not a screening time" and nothing runs. Each watchlist is screened
-once a day, at the first screening time it is due; a whole office still catching up uses a
-share of its daily runs at each one. Change the times with `FOCI_SCREEN_TIMES` in Vercel
-(for example `08:00,12:00,16:00`, or `any` for no restriction) and the time zone with
-`FOCI_TIMEZONE` (`America/New_York`, `America/Chicago`, `America/Denver`,
-`America/Los_Angeles`).
+**Scheduled screens** re-screen each active watchlist on the Watchlists page, one at a time,
+at the site's **screening times**: midnight and noon Eastern unless you say otherwise.
+`vercel.json` has Vercel ask the site every half hour (its **Schedules**, the
+`scheduled-screens` schedule; nothing to set up, and well inside the free plan's 5,000 runs a
+month). Outside the screening times the site answers "not a screening time" and nothing runs.
+A call that comes late still screens, for up to four hours after a time, so a slow or missed
+call costs hours, not a day. Each watchlist is screened once a day, at the first screening
+time it is due; a whole office still catching up uses a share of its daily runs at each one.
+Change the times with `FOCI_SCREEN_TIMES` in Vercel (for example `08:00,12:00,16:00`, or
+`any` for no restriction) and the time zone with `FOCI_TIMEZONE` (`America/New_York`,
+`America/Chicago`, `America/Denver`, `America/Los_Angeles`).
+
+To see it run: Vercel → the project → **Schedules** → `scheduled-screens`, which lists its
+runs and has **Run Schedule** to try it. The GitHub workflow **Scheduled screens** no longer
+runs by itself — GitHub ran it late and then stopped running it, and in a private repository
+each run spends Actions minutes — but **Run workflow** on it still screens everything that is
+due in one go.
 
 **A first screen runs at once; screening again is the routine's.** The first time a firm is
 screened here — or an agency, or a watchlist's first run, or a new **Watch every contractor**
@@ -194,20 +202,19 @@ them to. An admin's **Run now** or **Screen** starts at once, at any time.
 Nothing on Vercel runs in the background, so without it a watchlist runs only when someone
 presses **Run now**. Each screen stops after four minutes and keeps what it finished.
 
-**The backup: Vercel's own daily job.** `vercel.json` has Vercel ask the site for the same
-check once a day, at 15:00 UTC — some time within that hour on the free plan — so alerts go
-out on a day the GitHub workflow does not run (GitHub pauses the schedules of a repository
-with no commits for 60 days, and can run them late). It needs nothing set up. Nobody gets the
-same thing twice: a workspace checked in the last 12 hours, by either job or by someone
-opening the Portfolio page, is skipped, and an alert never repeats something it has sent — a
-second check only ever finds what is new since. It checks alerts only; re-screening
-watchlists stays with the GitHub workflow, as one screen can take most of the five minutes
-Vercel allows a request.
+**The backup: Vercel's own daily check.** `vercel.json` also has Vercel ask the site for the
+same check once a day, at 15:00 UTC (its `daily-alerts` schedule), so alerts go out on a day
+the GitHub workflow does not run (GitHub pauses the schedules of a repository with no commits
+for 60 days, and can run them late). It needs nothing set up. Nobody gets the same thing
+twice: a workspace checked in the last 12 hours, by either job or by someone opening the
+Portfolio page, is skipped, and an alert never repeats something it has sent — a second check
+only ever finds what is new since.
 
-Optional: add `CRON_SECRET` in Vercel (**Settings** → **Environment Variables**, any long
-random string) and the daily check answers only Vercel's job. Vercel sends it by itself. To
-see that it ran: Vercel → the project → **Settings** → **Cron Jobs**, or the logs for
-`/v1/schedule/daily`.
+Optional, and worth doing: add `CRON_SECRET` in Vercel (**Settings** → **Environment
+Variables**, any long random string). Vercel sends it with every scheduled call by itself;
+the daily check then answers only Vercel, and the screens schedule is recognised even on a
+site that needs a key. To see that the schedules ran: Vercel → the project → **Schedules**,
+or the logs for `/v1/schedule/watchlists` and `/v1/schedule/daily`.
 
 ## 7. Sending notices
 
@@ -502,16 +509,19 @@ an email alert list has to be set up again.
     Disconnect and reconnect the store in Vercel → **Storage**, then redeploy.
   * *Max client connections reached*: too many copies of the site are holding connections at
     once. It clears by itself within minutes.
-* **A banner says "Scheduled jobs: … has not called this site" or "last called … hours
-  ago":** the site records every call from the hourly **Scheduled screens** job and the daily
-  alert check, and says so when one stops. Open the repository's **Actions** tab and the
-  job's latest run. Each failed request now prints the site's answer: *HTTP 000* is no
-  answer at all; *HTTP 403* with a page of HTML is a firewall — Vercel's bot protection
-  (the project's **Firewall** settings) challenging GitHub's machines; *HTTP 401* a missing
-  or wrong key; *HTTP 5xx* the site itself, whose **Logs** say why. A workflow that shows no
-  runs at all is disabled: enable it on its Actions page. Until it is fixed, an admin can
-  still screen a watchlist from the site. The banner also shows for up to an hour after a
-  deploy, until the job's next call.
+* **A banner says "Scheduled jobs: … has not called this site", or "… last called this site
+  at …, before the 12:00 pm screening time":** the site records every call from its
+  schedules and says so when a screening time passes with none (or, for alerts, when a day
+  does). For screens, open Vercel → the project → **Schedules** → `scheduled-screens`: its
+  runs say whether Vercel called and what the site answered; **Run Schedule** tries it now.
+  A schedule that is missing was not deployed (check `vercel.json` and the latest
+  deployment), and one shown as disabled can be enabled there. For the daily alerts, also
+  open the repository's **Actions** tab: each failed request in the **Daily alerts**
+  workflow prints the site's answer — *HTTP 000* is no answer at all; *HTTP 403* with a
+  page of HTML is a firewall (Vercel's bot protection, the project's **Firewall** settings,
+  challenging GitHub's machines); *HTTP 401* a missing or wrong key; *HTTP 5xx* the site
+  itself, whose **Logs** say why. Until it is fixed, an admin can still screen a watchlist
+  from the site.
 * **Every page says the API is closed (503):** neither `FOCI_PUBLIC` nor `FOCI_API_KEYS` is
   set. Add `FOCI_PUBLIC` = `true` and redeploy.
 * **"This needs an admin key, and this site has none":** `FOCI_API_KEYS` is not set. Add it

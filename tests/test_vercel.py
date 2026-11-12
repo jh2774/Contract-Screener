@@ -312,20 +312,48 @@ def test_a_scheduler_that_stops_calling_is_said(tmp_path, env):
     site.create_watchlist("AFWERX: every contractor", {"agency": "AFWERX"})
     health = c.get("/health").json()
     [warning] = [w for w in health["warnings"] if w.startswith("Scheduled jobs")]
-    assert "“Scheduled screens” job" in warning and "has not called this site" in warning
+    assert "“scheduled-screens” schedule" in warning and "has not called this site" in warning
+    assert "Schedules page in Vercel" in warning
 
     answer = c.post("/v1/schedule/watchlists", headers=AUTH).json()
     calls = c.get("/health").json()["schedule"]
     assert calls["screens"]["status"] == answer["status"]
     assert not any(w.startswith("Scheduled jobs") for w in c.get("/health").json()["warnings"])
 
-    with site._tx() as tx:            # as if the job had stopped five hours ago
+    with site._tx() as tx:            # as if the job had stopped long ago
         tx.execute("UPDATE job_calls SET asked_at='2026-01-01T00:00:00Z'")
     [warning] = [w for w in c.get("/health").json()["warnings"]
                  if w.startswith("Scheduled jobs")]
-    assert "last called this site at 2026-01-01 00:00 UTC" in warning
-    check = syscheck.watchlist_check(site, "request", site.job_calls())
-    assert check["ok"] is False and "Actions tab" in check["fix"]
+    assert "last called this site at 2026-01-01 00:00 UTC, before the 12:00 am screening " \
+           "time, so watchlists were not re-screened then" in warning
+    check = syscheck._watchlists(app_module.cfg, site, "request")
+    assert check["ok"] is False and "Schedules page in Vercel" in check["fix"]
+    assert "before the 12:00 am screening time" in check["detail"]
+
+
+def test_quiet_hours_between_screening_times_are_not_a_warning(tmp_path, env):
+    """12 November 2026: "last called this site at 10:55 UTC, so watchlists are
+    not being re-screened" — three quiet hours were enough to say so, though
+    nothing was due until noon. What matters is a screening time that passes
+    with no call, and only that is said now."""
+    from datetime import datetime, timezone
+
+    from foci_screen import screen_times
+    times = screen_times.parse_times("00:00,12:00")
+
+    def missed(last_call: str, now: str):
+        return screen_times.missed(last_call, times, "America/New_York",
+                                   datetime.fromisoformat(now).replace(tzinfo=timezone.utc))
+    # 15:42 UTC is 10:42 am Eastern: midnight's call came at 05:20, and noon is yet to come.
+    assert missed("2026-11-12T05:20:00Z", "2026-11-12T15:42:00") is None
+    # No call since 04:00 UTC, before midnight Eastern (05:00 UTC): midnight was missed.
+    assert missed("2026-11-12T04:00:00Z", "2026-11-12T15:42:00") == (
+        "12:00 am", "2026-11-12T05:00:00Z")
+    # Still inside noon's hour, it is midnight that is asked about.
+    assert missed("2026-11-12T05:20:00Z", "2026-11-12T17:30:00") is None
+    # Noon's hour over and no call since it began: noon was missed.
+    assert missed("2026-11-12T05:20:00Z", "2026-11-12T18:10:00") == (
+        "12:00 pm", "2026-11-12T17:00:00Z")
 
 
 def test_a_scheduler_with_nothing_to_do_is_not_nagged_about(tmp_path, env):

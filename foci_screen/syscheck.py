@@ -233,7 +233,8 @@ def screens_check(queue_backend: str, limit_seconds: int) -> dict:
                   "off and marked interrupted.")
 
 
-def watchlist_check(store, queue_backend: str, calls: dict | None = None) -> dict:
+def watchlist_check(store, queue_backend: str, calls: dict | None = None,
+                    missed: tuple[str, str] | bool | None = None) -> dict:
     """Whether anything screens the saved watchlists on a schedule.
 
     The nightly sweep (`scheduler.py`) hands each watchlist to a job queue and
@@ -242,6 +243,10 @@ def watchlist_check(store, queue_backend: str, calls: dict | None = None) -> dic
     Render web service, or Cloud Run as set up in docs/GOOGLE_CLOUD.md — has
     nothing that runs them on its own. Said here, so a watchlist with its own
     screening policy is not assumed to be screened every night.
+
+    `missed`: screen_times.missed_setting for the last call — whether the
+    latest screening time passed without one. None leaves it to how long the
+    scheduler has been quiet.
     """
     name = "Watchlists"
     try:
@@ -254,22 +259,27 @@ def watchlist_check(store, queue_backend: str, calls: dict | None = None) -> dic
     if not active:
         return _check(name, None, "None saved.")
     if queue_backend == "request":
-        # Vercel: the hourly "Scheduled screens" job calls the site, which
-        # records each call (store.job_calls).
+        # Vercel: its "scheduled-screens" schedule calls the site every half
+        # hour, and the site records each call (store.job_calls).
         last = ((calls or {}).get("screens") or {})
         asked, worked = last.get("asked_at") or "", last.get("worked_at") or ""
         def when(t: str) -> str:
             return t[:16].replace("T", " ") + " UTC"
-        recent = asked and asked >= (datetime.now(timezone.utc) - timedelta(hours=3)) \
-            .replace(microsecond=0, tzinfo=None).isoformat() + "Z"
+        if missed is None:
+            recent = bool(asked) and asked >= (datetime.now(timezone.utc)
+                                               - timedelta(hours=3)) \
+                .replace(microsecond=0, tzinfo=None).isoformat() + "Z"
+        else:
+            recent = not missed
         return _check(
-            name, bool(recent),
-            f"{active:,} active. The hourly “Scheduled screens” job "
+            name, recent,
+            f"{active:,} active. Vercel's “scheduled-screens” schedule "
             + (f"last called at {when(asked)}" if asked else "has not called the site")
+            + (f", before the {missed[0]} screening time" if missed and asked else "")
             + (f"; it last ran a screen at {when(worked)}." if worked else "; it has not "
                "run a screen yet."),
-            "" if recent else "Check the “Scheduled screens” runs in the repository's "
-                              "Actions tab, and that the variable FOCI_SITE_URL is set.")
+            "" if recent else "Check the schedule on the project's Schedules page in Vercel "
+                              "(vercel.json, “schedules”), where it can be run by hand.")
     return _check(name, None,
                   f"{active:,} active, and nothing screens them on a schedule here: the "
                   f"nightly sweep needs a job queue (REDIS_URL) and a worker, which this "
@@ -281,6 +291,14 @@ def _job_calls(store) -> dict:
         return store.job_calls()
     except Exception:                   # noqa: BLE001 - a check, not a failure
         return {}
+
+
+def _watchlists(cfg, store, queue_backend: str) -> dict:
+    from .screen_times import missed_setting
+    calls = _job_calls(store)
+    asked = (calls.get("screens") or {}).get("asked_at") or ""
+    return watchlist_check(store, queue_backend, calls, missed_setting(
+        asked, getattr(cfg, "screen_times", None), getattr(cfg, "timezone", None)))
 
 
 def mail_check(status: dict, paused: bool) -> list[dict]:
@@ -327,7 +345,7 @@ def run(cfg, store, http, base_url: str, mail_status: dict, *, environ,
                   "registration as FPDS records it."),
         *mail_check(mail_status, cfg.alerts_paused),
         screens_check(queue_backend, getattr(cfg, "screen_seconds", 0)),
-        watchlist_check(store, queue_backend, _job_calls(store)),
+        _watchlists(cfg, store, queue_backend),
     ]
     counts = table_counts(store)
     return {

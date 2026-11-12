@@ -60,6 +60,47 @@ def test_screens_run_only_in_the_hour_after_each_time():
     assert [screen_times.slot(at[t], TIMES) for t in sorted(at)] == [None, 0, 0, None, 1, 2]
 
 
+def test_a_late_sweep_still_has_a_few_hours():
+    """A scheduler's call can come late. One that misses the hour still finds
+    its time open for a few hours, and the latest time is the one it gets."""
+    late = screen_times.LATE_MINUTES
+    at = {t: datetime.fromisoformat(f"2026-07-01T{t}") for t in
+          ("08:59:00", "10:30:00", "12:59:00", "13:30:00", "21:30:00")}
+    assert [screen_times.slot(at[t], TIMES, late) for t in sorted(at)] == [
+        None, 0, 0, 1, None]
+    assert late <= 4 * 60, "screened 20 hours on, a watchlist keeps its time the next day"
+
+
+def test_a_time_late_in_the_evening_runs_on_past_midnight():
+    eleven = screen_times.parse_times("23:30")
+    after = datetime.fromisoformat("2026-07-02T00:10:00")
+    assert screen_times.slot(after, eleven) == 0
+    assert screen_times.slot(datetime.fromisoformat("2026-07-02T00:40:00"), eleven) is None
+
+
+def test_the_time_a_screening_time_began_in_utc():
+    local = datetime.fromisoformat("2026-11-12T10:42:30")     # Eastern standard time
+    assert screen_times.began_at(local, utc("2026-11-12T15:42:30"), (9, 0)) == \
+        "2026-11-12T14:00:00Z"
+
+
+def test_vercels_schedules_keep_within_the_free_plan():
+    """Hobby: no schedule more often than every 15 minutes, 5,000 runs a month."""
+    import json
+    from pathlib import Path
+    config = json.loads((Path(__file__).resolve().parent.parent / "vercel.json")
+                        .read_text(encoding="utf-8"))
+    screens = config["schedules"]["scheduled-screens"]
+    assert (screens["path"], screens["requestMethod"]) == ("/v1/schedule/watchlists", "POST")
+    minute, hour, *rest = screens["schedule"].split()
+    assert (hour, rest) == ("*", ["*", "*", "*"])
+    minutes = sorted(int(m) for m in minute.split(","))
+    gaps = [b - a for a, b in zip(minutes, minutes[1:] + [minutes[0] + 60], strict=True)]
+    assert min(gaps) >= 15, "Hobby allows no more than one run in 15 minutes"
+    assert len(minutes) * 24 * 31 + 31 < 5000, "runs a month, with the daily alerts"
+    assert screen_times.WINDOW_MINUTES >= max(gaps), "a call falls in every screening hour"
+
+
 def test_a_whole_offices_runs_are_shared_across_the_day():
     day = "2026-07-01T"
     allowed = [screen_times.runs_allowed(datetime.fromisoformat(day + t), TIMES, 12)
@@ -111,10 +152,10 @@ def test_by_default_routine_screens_run_at_midnight_and_noon(site):
 
 
 def test_the_sweep_waits_for_a_screening_time(site):
-    c, app_module, started = site("2026-07-01T10:30:00")
+    c, app_module, started = site("2026-07-01T07:30:00")
     app_module.store_for("default").create_watchlist("Navy", {"agency": "Navy"})
     r = c.post("/v1/schedule/watchlists").json()
-    assert (r["status"], r["next"]) == ("not a screening time", "1:00 pm")
+    assert (r["status"], r["next"]) == ("not a screening time", "9:00 am")
     assert r["times"] == "9:00 am, 1:00 pm and 5:00 pm Eastern time"
     assert started == []
 
@@ -134,6 +175,41 @@ def test_a_whole_office_uses_only_its_share_of_the_days_runs(site, monkeypatch):
     monkeypatch.setattr(app_module, "CATCH_UP_MINUTES", -1)
     statuses = [c.post("/v1/schedule/watchlists").json()["status"] for _ in range(4)]
     assert statuses == ["queued", "queued", "nothing due", "nothing due"], "2 of 6 by 9 am"
+
+
+def test_a_sweep_that_comes_late_still_screens(site):
+    """12 November 2026: the scheduler's midnight call never came, and the
+    watchlists waited a whole day. A call later that morning screens them."""
+    c, app_module, started = site("2026-07-01T11:40:00")      # 9 am's hour is over
+    app_module.store_for("default").create_watchlist("Navy", {"agency": "Navy"})
+    assert c.post("/v1/schedule/watchlists").json()["status"] == "queued"
+    assert len(started) == 1
+    c, app_module, started = site("2026-07-01T08:30:00")      # before 9 am, all the same
+    app_module.store_for("default").create_watchlist("Navy", {"agency": "Navy"})
+    assert c.post("/v1/schedule/watchlists").json()["status"] == "not a screening time"
+
+
+def test_a_late_sweep_leaves_screens_asked_for_since_the_time_to_the_next(site, monkeypatch):
+    """A person asking at 10:30 was told their screen waits for 1 pm. A late
+    sweep at 10:35 does not take it early — only the ones asked before 9."""
+    c, app_module, started = site("2026-07-01T10:30:00")
+    screened_before(app_module)
+    since = c.post("/v1/screens", json=SCREEN).json()
+    assert since["status"] == "scheduled" and since["next"] == "1:00 pm"
+    store = app_module.store_for("default")
+    screened_before(app_module, "OLDER FIRM LLC")
+    before = c.post("/v1/screens", json={**SCREEN, "recipient": "OLDER FIRM LLC"}).json()
+    with store._tx() as tx:            # as if asked the evening before
+        tx.execute("UPDATE runs SET started_at='2026-01-01T00:00:00Z' WHERE run_id=?",
+                   (before["run_id"],))
+    first = c.post("/v1/schedule/watchlists").json()
+    assert first == {"status": "queued", "left": 0}
+    assert [s["recipient"] for s in started] == ["OLDER FIRM LLC"]
+    assert store.get_run(since["run_id"])["status"] == "scheduled", "it waits for 1 pm"
+    one = datetime.fromisoformat("2026-07-01T13:05:00")
+    monkeypatch.setattr(app_module.screen_times, "local_now", lambda zone: one)
+    assert c.post("/v1/schedule/watchlists").json()["status"] == "queued"
+    assert [s["recipient"] for s in started][-1] == "ACME DYNAMICS LLC"
 
 
 def test_set_to_any_it_runs_whenever_asked(site):

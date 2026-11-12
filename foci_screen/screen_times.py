@@ -1,10 +1,13 @@
 """When scheduled screens run: a few set times a day, in the site's own time.
 
-Watchlists re-screen, and a watch on a whole office catches up, only in the
-hour after each time in FOCI_SCREEN_TIMES (midnight and noon by default),
-in FOCI_TIMEZONE (US Eastern by default). The daily workflow asks every hour;
-outside those hours the site says so and does nothing. A screen a person asks
-for — "Screen", "Run now" — still runs when they ask.
+Watchlists re-screen, and a watch on a whole office catches up, from each
+time in FOCI_SCREEN_TIMES (midnight and noon by default), in FOCI_TIMEZONE (US
+Eastern by default). The site's scheduler (vercel.json "schedules") asks every
+half hour; outside those times the site says so and does nothing. A
+scheduler's call can come late or not at all, so a sweep that arrives after
+the hour still screens, for up to LATE_MINUTES: a screen run late is better
+than one not run until tomorrow. A screen a person asks for — "Screen", "Run
+now" — runs when they ask; one asked to wait waits for the next time.
 
 A whole office's daily runs (FOCI_SCOPE_RUNS_PER_DAY) are shared out across
 the day's times, so the morning does not use them all.
@@ -23,6 +26,12 @@ DEFAULT_TIMES = "00:00,12:00"
 DEFAULT_ZONE = "America/New_York"
 # Screens run from each time until this many minutes after it.
 WINDOW_MINUTES = 59
+# A scheduled sweep that comes late still screens until this long after a
+# time. No more than four hours: a watchlist is screened again 20 hours after
+# its last screen (SWEEP_WATCHLISTS_HOURS in api/app.py), so one screened four
+# hours late is due again by the same time the next day, and keeps its time.
+LATE_MINUTES = 4 * 60
+_DAY = 24 * 60
 
 # Standard offset from UTC in hours, and whether daylight time applies.
 _US_ZONES = {
@@ -117,14 +126,57 @@ def zone_label(zone: str | None) -> str:
     return f"{rule[2]} time" if rule else name
 
 
-def slot(now: datetime, times: list[tuple[int, int]]) -> int | None:
-    """Which of the day's times `now` falls in the hour after, or None."""
-    minutes = now.hour * 60 + now.minute
-    for i, (hour, minute) in enumerate(times):
-        start = hour * 60 + minute
-        if start <= minutes < start + WINDOW_MINUTES:
-            return i
-    return None
+def _since(now: datetime, time: tuple[int, int]) -> int:
+    """Minutes since `time` last began, today or, before it, yesterday."""
+    return (now.hour * 60 + now.minute - (time[0] * 60 + time[1])) % _DAY
+
+
+def slot(now: datetime, times: list[tuple[int, int]],
+         window: int = WINDOW_MINUTES) -> int | None:
+    """Which of the day's times `now` falls in the `window` minutes after (the
+    hour, unless said), or None. The latest of them, if windows overlap; and
+    a window runs on past midnight."""
+    begun = [(_since(now, t), i) for i, t in enumerate(times) if _since(now, t) < window]
+    return min(begun)[1] if begun else None
+
+
+def began_at(now: datetime, now_utc: datetime, time: tuple[int, int]) -> str:
+    """When `time` last began, in UTC, as the database writes times."""
+    start = now_utc.replace(second=0, microsecond=0) - timedelta(minutes=_since(now, time))
+    return start.replace(tzinfo=None).isoformat() + "Z"
+
+
+def missed(asked_at: str, times: list[tuple[int, int]], zone: str | None,
+           now_utc: datetime | None = None) -> tuple[str, str] | None:
+    """Whether the scheduler missed the latest screening time whose hour is
+    over: (that time, as "12:00 pm", and when it began, in UTC) if no call has
+    come since it began; None if one has. `asked_at` is the last call's time,
+    "" for none."""
+    now_utc = now_utc or datetime.now(timezone.utc)
+    now = local_now(zone, now_utc)
+    # A time still in its hour has not been missed yet: the one before it is
+    # the one to ask about.
+    gap, time = min(((s if s >= WINDOW_MINUTES else s + _DAY), t)
+                    for t in times for s in [_since(now, t)])
+    start = (now_utc.replace(second=0, microsecond=0) - timedelta(minutes=gap)) \
+        .replace(tzinfo=None).isoformat() + "Z"
+    if asked_at and asked_at >= start:
+        return None
+    return clock(*time), start
+
+
+def missed_setting(asked_at: str, setting: str | None, zone: str | None,
+                   now_utc: datetime | None = None) -> tuple[str, str] | bool | None:
+    """missed(), for a FOCI_SCREEN_TIMES setting: False when nothing was
+    missed, and None where screens run at any time or the setting or zone
+    cannot be read — there, how long the scheduler has been quiet decides."""
+    try:
+        times = parse_times(setting)
+        if times is None:
+            return None
+        return missed(asked_at, times, zone, now_utc) or False
+    except ScreenTimesError:
+        return None
 
 
 def runs_allowed(now: datetime, times: list[tuple[int, int]], per_day: int) -> int:

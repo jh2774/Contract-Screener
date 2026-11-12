@@ -484,10 +484,17 @@ def health() -> dict:
 
 
 # How long a scheduled job may go without calling before the site says so. The
-# screens job asks every hour; the alerts check runs once a day.
+# screens schedule asks every half hour, but what matters is whether a
+# screening time passed with no call (screen_times.missed); the hours are for
+# a site that screens at any time. The alerts check runs once a day.
 JOB_QUIET_HOURS = {"screens": 3, "alerts": 30}
-JOB_NAMES = {"screens": "the hourly “Scheduled screens” job (GitHub Actions)",
-             "alerts": "the daily alerts check (GitHub Actions and Vercel's cron)"}
+JOB_NAMES = {"screens": "Vercel's “scheduled-screens” schedule",
+             "alerts": "the daily alerts check (Vercel's “daily-alerts” schedule, and the "
+                       "“Daily alerts” workflow on GitHub)"}
+JOB_FIXES = {"screens": "Check it on the project's Schedules page in Vercel, where it can also "
+                        "be run by hand. An admin can still run a watchlist from the site.",
+             "alerts": "Check the schedule on the project's Schedules page in Vercel, and the "
+                       "workflow's runs in the repository's Actions tab."}
 
 
 def schedule_status() -> dict:
@@ -511,17 +518,23 @@ def schedule_status() -> dict:
     warnings = []
     for job, hours in JOB_QUIET_HOURS.items():
         last = (calls.get(job) or {}).get("asked_at") or ""
-        if not has[job] or (last and last >= _hours_ago(hours)):
+        if not has[job]:
             continue
-        what = "watchlists are not being re-screened" if job == "screens" \
-            else "alert lists are not being checked for news"
-        warnings.append(
-            f"Scheduled jobs: {JOB_NAMES[job]} "
-            + (f"last called this site at {last[:16].replace('T', ' ')} UTC"
-               if last else "has not called this site since it was last deployed")
-            + f", so {what}. Check its runs in the repository's Actions tab, and that the "
-              "variable FOCI_SITE_URL is set there. An admin can still run a watchlist from "
-              "the site." + (" (Just after a deploy, allow an hour.)" if not last else ""))
+        missed = (screen_times.missed_setting(last, cfg.screen_times, cfg.timezone)
+                  if job == "screens" else None)
+        if missed is False or (missed is None and last and last >= _hours_ago(hours)):
+            continue
+        said = (f"last called this site at {last[:16].replace('T', ' ')} UTC"
+                if last else "has not called this site yet")
+        if missed and last:
+            what = (f", before the {missed[0]} screening time, so watchlists were not "
+                    f"re-screened then")
+        elif missed:
+            what = f", so watchlists were not re-screened at the {missed[0]} screening time"
+        else:
+            what = (", so watchlists are not being re-screened" if job == "screens"
+                    else ", so alert lists are not being checked for news")
+        warnings.append(f"Scheduled jobs: {JOB_NAMES[job]} {said}{what}. {JOB_FIXES[job]}")
     return {"calls": {job: {"asked_at": c.get("asked_at"), "status": c.get("status"),
                             "worked_at": c.get("worked_at")} for job, c in calls.items()},
             "warnings": warnings}
@@ -2419,17 +2432,19 @@ def run_alerts(request: Request, only_if_due: bool = Query(False),
 
 
 # ------------------------------------------------------------- the daily runs
-# For the daily workflows (.github/workflows): every workspace's alert lists and
-# watchlists, not only the site's own. Each call does the next piece of work
-# that is due and says how many are left, so no one request runs for long.
-# Calling early only does due work sooner — each list at most every few hours,
-# each watchlist once a day — so a public site needs no key for them.
+# For the site's scheduler — Vercel's Schedules (vercel.json "schedules"),
+# and the GitHub workflows (.github/workflows) when run: every workspace's
+# alert lists and watchlists, not only the site's own. Each call does the next
+# piece of work that is due and says how many are left, so no one request runs
+# for long. Calling early only does due work sooner — each list at most every
+# few hours, each watchlist once a day — so a public site needs no key for them.
 #
-# Vercel's own daily job (vercel.json) is the backup, for a day the workflow
-# does not run: GitHub pauses a quiet repository's schedules, and can run them
-# late. It asks for the same check. Neither sends anything twice: a workspace
-# checked in the last SWEEP_ALERTS_HOURS is skipped, whoever checked it, and an
-# alert never repeats an item it has sent — a second check finds nothing new.
+# The screens schedule is Vercel's, every half hour: GitHub's hourly one ran
+# late and then stopped (November 2026), and in a private repository costs
+# Actions minutes. The daily alerts check has both, Vercel's and GitHub's.
+# Neither sends anything twice: a workspace checked in the last
+# SWEEP_ALERTS_HOURS is skipped, whoever checked it, and an alert never
+# repeats an item it has sent — a second check finds nothing new.
 
 SWEEP_ALERTS_HOURS = 12           # a workspace checked more recently is skipped
 SWEEP_WATCHLISTS_HOURS = 20
@@ -2441,8 +2456,19 @@ def _hours_ago(hours: float) -> str:
     return when.replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
+async def scheduler_tenant(request: Request, authorization: str = Header(default=""),
+                           x_api_key: str = Header(default="")) -> str:
+    """Who may ask for the scheduled work: Vercel's Schedules, which bear
+    CRON_SECRET when it is set, or whoever require_tenant lets in — on a
+    public site anyone, since all it does is work that is due."""
+    if cfg.cron_secret and secrets.compare_digest(
+            authorization.encode(), f"Bearer {cfg.cron_secret}".encode()):
+        return auth.DEFAULT_TENANT
+    return await require_tenant(request, authorization, x_api_key)
+
+
 @app.post("/v1/schedule/alerts", tags=["alerts"])
-def scheduled_alerts(request: Request, _tenant: str = Depends(require_tenant)) -> dict:
+def scheduled_alerts(request: Request, _tenant: str = Depends(scheduler_tenant)) -> dict:
     """Check the next workspace whose alert lists are due, and email what is
     new. `left` is how many more are due; ask again until it is 0. `emails` is
     how many lists had something new and were emailed."""
@@ -2526,29 +2552,43 @@ def daily_check(request: Request, authorization: str = Header(default=""),
             "workspaces": checked, "emails": emails, "left": last.get("left", 0)}
 
 
-def _screening_now() -> dict:
+def _screening_now(late: bool = False) -> dict:
     """Whether scheduled screens may run now (FOCI_SCREEN_TIMES), and how many
-    runs a whole office's watch may have had by now today."""
+    runs a whole office's watch may have had by now today.
+
+    `late`: for the scheduler's sweep, which still screens for a few hours
+    after a time (screen_times.LATE_MINUTES) in case its call came late. A
+    screen a person asks for keeps to the hour. `began_at`, when open only
+    because the sweep is late, is when that time began, in UTC: screens asked
+    for since then wait for the next time."""
     times = screen_times.parse_times(cfg.screen_times)
     if times is None:
-        return {"open": True, "runs_allowed": cfg.scope_runs_per_day, "times": "any time"}
+        return {"open": True, "runs_allowed": cfg.scope_runs_per_day, "times": "any time",
+                "began_at": ""}
     now = screen_times.local_now(cfg.timezone)
-    return {"open": screen_times.slot(now, times) is not None,
+    now_utc = datetime.now(timezone.utc)
+    i = in_hour = screen_times.slot(now, times)
+    if i is None and late:
+        i = screen_times.slot(now, times, screen_times.LATE_MINUTES)
+    return {"open": i is not None,
+            "began_at": (screen_times.began_at(now, now_utc, times[i])
+                         if i is not None and in_hour is None else ""),
             "runs_allowed": screen_times.runs_allowed(now, times, cfg.scope_runs_per_day),
             "next": screen_times.next_time(now, times),
             "times": screen_times.describe(times, cfg.timezone)}
 
 
 @app.post("/v1/schedule/watchlists", tags=["watchlists"])
-def scheduled_watchlist(request: Request, _tenant: str = Depends(require_tenant)) -> dict:
+def scheduled_watchlist(request: Request, _tenant: str = Depends(scheduler_tenant)) -> dict:
     """Re-screen the next active watchlist, in any workspace, not run for most
     of a day. Where screens run inside requests (Vercel) it runs in this one,
     up to FOCI_SCREEN_SECONDS. `left` is how many more are due.
 
-    Only in the hour after each of the day's screening times
-    (FOCI_SCREEN_TIMES); asked at any other time, it says when the next is.
-    Every call is recorded (`job_calls`), so the site can say when its
-    scheduler stopped calling."""
+    Only after each of the day's screening times (FOCI_SCREEN_TIMES): in its
+    hour, or later the same morning or afternoon if the call comes late
+    (screen_times.LATE_MINUTES). Asked at any other time, it says when the
+    next is. Every call is recorded (`job_calls`), so the site can say when
+    its scheduler stopped calling."""
     site = store_for(auth.DEFAULT_TENANT)
     site.note_job("screens", "asked")
     result = _scheduled_watchlist(request, site)
@@ -2558,10 +2598,18 @@ def scheduled_watchlist(request: Request, _tenant: str = Depends(require_tenant)
 
 
 def _scheduled_watchlist(request: Request, site: Store) -> dict:
-    window = _screening_now()
+    window = _screening_now(late=True)
     if not window["open"]:
         return {"status": "not a screening time", "left": 0, "next": window["next"],
                 "times": window["times"]}
+
+    def waiting() -> list[dict]:
+        # Screens people asked for before this time began. One asked for
+        # since — after its hour, while a late sweep is still screening —
+        # waits for the next time, as it was told it would.
+        began = window["began_at"]
+        return [r for r in site.runs_scheduled()
+                if not began or (r["started_at"] or "") < began]
 
     def due_now() -> tuple[str, dict]:
         # A watch on a whole office still catching up is due again a few
@@ -2573,10 +2621,10 @@ def _scheduled_watchlist(request: Request, site: Store) -> dict:
 
     def left() -> int:
         before, catch_up = due_now()
-        return len(site.runs_scheduled()) + len(site.watchlists_due(before, **catch_up))
+        return len(waiting()) + len(site.watchlists_due(before, **catch_up))
 
     # Screens people asked for since the last screening time go first.
-    for row in site.runs_scheduled():
+    for row in waiting():
         if not site.claim_scheduled_run(row["run_id"]):
             continue
         store = store_for(row["tenant_id"])

@@ -6,10 +6,16 @@
       "excludeFiles": "{tests/**,docs/**,tools/**,.github/**,Dockerfile*,render.yaml,ROADMAP.md}"
     }
   },
-  "crons": [
-    {
+  "schedules": {
+    "scheduled-screens": {
+      "schedule": "5,35 * * * *",
+      "path": "/v1/schedule/watchlists",
+      "requestMethod": "POST"
+    },
+    "daily-alerts": {
+      "schedule": "0 15 * * *",
       "path": "/v1/schedule/daily",
-      "schedule": "0 15 * * *"
+      "requestMethod": "GET"
     }
-  ]
+  }
 }

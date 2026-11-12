@@ -1,9 +1,15 @@
-# Re-screen every active watchlist on the deployed site, in every workspace —
-# the site's own and each account's — at the site's screening times:
-# midnight and noon Eastern unless FOCI_SCREEN_TIMES and FOCI_TIMEZONE in
-# Vercel say otherwise. This asks every hour; outside those times the site answers
-# "not a screening time" and nothing runs, so the times are set in one place
-# and daylight saving takes care of itself.
+# Re-screen every active watchlist due on the deployed site, in every
+# workspace — the site's own and each account's — all in one go, by hand
+# (Actions → Scheduled screens → Run workflow). Only at the site's screening
+# times, midnight and noon Eastern unless FOCI_SCREEN_TIMES and FOCI_TIMEZONE in
+# Vercel say otherwise, and the few hours after; at any other time the site
+# answers "not a screening time" and nothing runs.
+#
+# The routine calls are Vercel's, every half hour (vercel.json, the
+# "scheduled-screens" schedule). This workflow asked every hour until November
+# 2026, when GitHub ran it late and then not at all; in a private repository
+# every run also spends the account's Actions minutes. It stays for catching up
+# a long list at once.
 #
 # A site on Vercel cannot sweep its own watchlists: nothing there runs in the
 # background, and a screen runs inside the request that asks for it. So this
@@ -14,13 +20,9 @@
 # Uses the same settings as the daily alerts (Settings → Secrets and variables
 # → Actions): the variable FOCI_SITE_URL, and the secret FOCI_ALERTS_KEY only
 # for a site that needs a key. Does nothing until FOCI_SITE_URL is set.
-#
-# Also runnable by hand from the Actions tab ("Run workflow").
 name: Scheduled screens
 
 on:
-  schedule:
-    - cron: "5 * * * *"        # every hour; the site decides which hours screen
   workflow_dispatch: {}
 
 jobs:

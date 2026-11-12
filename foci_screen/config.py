@@ -255,17 +255,18 @@ class Config:
     # are no drafts there, so it is the deliberate act GMAIL_SEND is for Gmail.
     # A copy to an address the reviewer chooses needs only the mail service.
     notices_send: bool = field(default_factory=lambda: _flag("NOTICES_SEND", False))
-    # Vercel sends it, as a bearer token, with the requests its daily job makes
-    # (vercel.json "crons"), once it is set on the project. Optional on a public
-    # site; on one that needs a key it is how the daily job gets in.
+    # Vercel sends it, as a bearer token, with the requests its schedules make
+    # (vercel.json "schedules"), once it is set on the project. Optional on a
+    # public site; on one that needs a key it is how the schedules get in.
     cron_secret: str = field(default_factory=lambda: _env("CRON_SECRET"))
     # How many runs a day a watch on a whole office may make while it catches
     # up — reading its awards, screening its contractors. Each is up to
     # FOCI_SCREEN_SECONDS; on Vercel's free plan they count towards its hours.
     scope_runs_per_day: int = field(default_factory=lambda: int(
         _env("FOCI_SCOPE_RUNS_PER_DAY", "12") or 12))
-    # When scheduled screens run: the hour after each of these times, in
-    # FOCI_TIMEZONE. "any" for whenever the schedule asks (screen_times.py).
+    # When scheduled screens run: the hour after each of these times (a few
+    # hours, for a sweep that comes late), in FOCI_TIMEZONE. "any" for
+    # whenever the schedule asks (screen_times.py).
     screen_times: str = field(default_factory=lambda: _env(
         "FOCI_SCREEN_TIMES", "00:00,12:00"))
     timezone: str = field(default_factory=lambda: _env("FOCI_TIMEZONE", "America/New_York"))

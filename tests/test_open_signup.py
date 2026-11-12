@@ -237,12 +237,15 @@ def test_the_daily_watchlist_sweep_covers_every_workspace(site, monkeypatch):
 
 def test_vercel_asks_for_the_daily_check_once_a_day(site):
     _, app_module = site()
-    crons = json.loads((Path(__file__).resolve().parent.parent / "vercel.json")
-                       .read_text(encoding="utf-8"))["crons"]
-    assert [c["schedule"].split()[2:] for c in crons] == [["*", "*", "*"]], "daily"
+    config = json.loads((Path(__file__).resolve().parent.parent / "vercel.json")
+                        .read_text(encoding="utf-8"))
+    assert "crons" not in config, "kept beside schedules, each call would come twice"
+    daily = config["schedules"]["daily-alerts"]
+    assert daily["schedule"].split()[:2] == ["0", "15"] and daily["schedule"].split()[2:] == \
+        ["*", "*", "*"], "daily"
     gets = {r.path for r in app_module.app.routes if "GET" in getattr(r, "methods", ())}
-    assert [c["path"] for c in crons] == ["/v1/schedule/daily"]
-    assert "/v1/schedule/daily" in gets, "Vercel's scheduler sends a GET"
+    assert (daily["path"], daily["requestMethod"]) == ("/v1/schedule/daily", "GET")
+    assert "/v1/schedule/daily" in gets
 
 
 def test_the_daily_check_emails_what_is_new_and_nothing_twice(site, monkeypatch):
@@ -275,6 +278,19 @@ def test_with_cron_secret_set_only_vercel_gets_in(site, monkeypatch):
                  headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert c.get("/v1/schedule/daily",
                  headers={"Authorization": "Bearer test-cron-secret"}).status_code == 200
+
+
+def test_vercels_schedules_get_in_where_a_key_is_needed(site, monkeypatch):
+    """Vercel sends CRON_SECRET with each scheduled call, and nothing else: on
+    a site that needs a key, the screens and alerts calls must still get in."""
+    Post(monkeypatch)
+    c, _ = site(FOCI_PUBLIC="", CRON_SECRET="test-cron-secret")
+    for path in ("/v1/schedule/watchlists", "/v1/schedule/alerts"):
+        assert c.post(path).status_code == 401
+        assert c.post(path, headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert c.post(path, headers={"Authorization": "Bearer test-cron-secret"}) \
+            .status_code == 200
+        assert c.post(path, headers={"Authorization": "Bearer admin-key"}).status_code == 200
 
 
 def test_a_site_that_needs_a_key_needs_one_for_the_daily_check(site, monkeypatch):
