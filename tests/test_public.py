@@ -497,7 +497,13 @@ def test_the_daily_check_needs_only_the_sites_address():
     workflow = (Path(__file__).resolve().parent.parent / ".github" / "workflows"
                 / "alerts.yml").read_text(encoding="utf-8")
     assert 'if [ -z "$SITE" ]; then' in workflow
-    assert '[ -z "$KEY" ]' not in workflow, "a key is sent only where one is set"
+    asks = workflow.index('"$SITE/v1/schedule/alerts"')
+    assert workflow.find('[ -z "$KEY" ]') > asks, \
+        "a key is sent only where one is set, and the site is asked without one"
+    # A site locked with CRON_SECRET turns a keyless backup away: said, not a
+    # failure emailed every day; a key it rejects still fails.
+    assert '"$code" = "401" ] && [ -z "$KEY" ]' in workflow
+    assert "::notice::Skipped" in workflow and "does not accept it" in workflow
 
 
 def test_the_daily_sweep_runs_only_active_watchlists_and_waits_for_each(site, monkeypatch):

@@ -10,7 +10,10 @@
 #   variable  FOCI_SITE_URL    e.g. https://contractscreener.com
 #   secret    FOCI_ALERTS_KEY  for a site with CRON_SECRET set, the same value; or
 #                              for one that needs a key (not FOCI_PUBLIC), an API
-#                              key it accepts, the part after "tenant:"
+#                              key it accepts, the part after "tenant:". Without
+#                              it, a site with CRON_SECRET turns this backup away
+#                              and the run says so and stops; the site's own
+#                              Vercel schedule still runs the daily check.
 #
 # Also runnable by hand from the Actions tab ("Run workflow").
 name: Daily alerts
@@ -46,8 +49,20 @@ jobs:
             code=$(curl -sS -o reply.json -w '%{http_code}' --max-time 600 -X POST \
                    "$SITE/v1/schedule/alerts" "${auth[@]}" \
                    -H "Content-Type: application/json" -d '{}') || code=000
+            # A site with CRON_SECRET answers only Vercel's schedules and a
+            # key. With none set here this backup has nothing to send; the
+            # site's own daily check (vercel.json) still runs, and the site
+            # warns on its page if that one stops. Not a failure to email
+            # about every day (November 2026).
+            if [ "$code" = "401" ] && [ -z "$KEY" ]; then
+              echo "::notice::Skipped: the site locks its scheduled jobs (CRON_SECRET) and this repository has no FOCI_ALERTS_KEY. The site's own Vercel schedule still runs the daily check. To run this backup too, set the secret FOCI_ALERTS_KEY to the same value as CRON_SECRET."
+              exit 0
+            fi
             if [ "$code" != "200" ]; then
               echo "The site answered HTTP $code: $(head -c 300 reply.json 2>/dev/null)"
+              if [ "$code" = "401" ]; then
+                echo "FOCI_ALERTS_KEY is set but the site does not accept it: it must be the same value as CRON_SECRET in Vercel, or the admin key."
+              fi
               echo "The check failed; stopping."
               exit 1
             fi

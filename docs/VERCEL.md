@@ -171,7 +171,9 @@ GitHub → the repository → **Settings** → **Secrets and variables** → **A
 Create it if it is not there; change it if it points anywhere else.
 
 The secret `FOCI_ALERTS_KEY`: once `CRON_SECRET` is set on the site (below), set this to the
-same value, so the workflows still get in. Until then it is not needed.
+same value, so the workflows still get in. Until then it is not needed. Without it, once
+`CRON_SECRET` is set, **Daily alerts** is turned away: the run says so and stops, without
+failing, and the site's own Vercel schedule still runs the daily check.
 
 To try it: **Actions** → **Daily alerts** → **Run workflow**.
 

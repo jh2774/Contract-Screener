@@ -67,6 +67,11 @@ jobs:
               # answer at all, 401/403 a key or a firewall (Vercel's bot
               # protection answers 403 with a challenge page), 5xx the site.
               echo "The site answered HTTP $code: $(head -c 300 reply.json 2>/dev/null)"
+              if [ "$code" = "401" ]; then
+                # Asking again will not change the answer.
+                echo "The site locks its scheduled jobs (CRON_SECRET in Vercel): set the repository secret FOCI_ALERTS_KEY to the same value, or the admin key."
+                exit 1
+              fi
               echo "A screen that was running keeps what it finished."
               if [ "$fails" -ge 3 ]; then
                 echo "Three in a row; stopping."
