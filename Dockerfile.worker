@@ -19,8 +19,17 @@ RUN pip install --no-cache-dir ".[api,queue,postgres,browser]"
 # --with-deps pulls the shared libraries Chromium needs and requires root.
 # Installing to a shared path (not /root/.cache) so the unprivileged user can
 # read it afterwards.
-RUN playwright install --with-deps chromium \
-    && chmod -R a+rX /ms-playwright
+#
+# libatomic1 first: Playwright's own Node.js driver, bundled in the wheel, needs
+# libatomic.so.1 (1.65.1 does; earlier ones did not), which the slim image
+# lacks. Without it `playwright` cannot start at all, so --with-deps never gets
+# to install anything: CI runs #76-#81, November 2026, failed so, exit 127.
+# The driver needs it at run time too, so it stays installed.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --uid 10001 app && chown -R app:app /app
 USER app
