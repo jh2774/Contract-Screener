@@ -388,6 +388,17 @@ CREATE TABLE IF NOT EXISTS person_matches (
     screened_at TEXT NOT NULL,
     PRIMARY KEY (tenant_id, entity_key, person_id)
 );
+-- Data the site loads for itself once a day and every screen reads, one row a
+-- kind: OpenSanctions' people, filtered from its bulk files (people_sources.py).
+-- In the database, not a cache file, so every instance shares one copy.
+CREATE TABLE IF NOT EXISTS reference_data (
+    kind       TEXT PRIMARY KEY,
+    version    TEXT,
+    payload    TEXT,
+    built_at   TEXT,
+    tried_at   TEXT,
+    note       TEXT
+);
 -- The last screen's reading of a contractor's finances (financials.py): the
 -- figures and ratios from its statements, or its Form D record, and what they
 -- suggest about a need for money. Public figures, shown on its page.
@@ -2870,6 +2881,47 @@ class Store:
             return None
         try:
             return {**json.loads(row["payload"]), "computed_at": row["computed_at"]}
+        except (TypeError, ValueError):
+            return None
+
+    # ------------------------------------------------------ reference data
+    def claim_reference_refresh(self, kind: str, tried_before: str) -> bool:
+        """Whether this caller may rebuild `kind` now: no one has tried since
+        `tried_before`. Marks the try, so two instances never both build."""
+        with self._tx() as c:
+            c.execute("INSERT INTO reference_data (kind) VALUES (?)"
+                      " ON CONFLICT (kind) DO NOTHING", (kind,))
+            c.execute("UPDATE reference_data SET tried_at=? WHERE kind=? AND"
+                      " (tried_at IS NULL OR tried_at < ?)", (_now(), kind, tried_before))
+            return c.rowcount() == 1
+
+    def save_reference_data(self, kind: str, version: str, payload: str,
+                            note: str = "") -> None:
+        now = _now()
+        with self._tx() as c:
+            c.execute("INSERT INTO reference_data (kind, version, payload, built_at, tried_at,"
+                      " note) VALUES (?,?,?,?,?,?) ON CONFLICT (kind) DO UPDATE SET"
+                      " version=excluded.version, payload=excluded.payload,"
+                      " built_at=excluded.built_at, note=excluded.note",
+                      (kind, version, payload, now, now, note))
+
+    def note_reference_data(self, kind: str, note: str) -> None:
+        """Why the last try did not build it; what was built before stays."""
+        with self._tx() as c:
+            c.execute("UPDATE reference_data SET note=? WHERE kind=?", (note, kind))
+
+    def reference_data_info(self, kind: str) -> dict | None:
+        """Its version, when built and last tried, and the note — not the data."""
+        return self._one("SELECT version, built_at, tried_at, note FROM reference_data"
+                         " WHERE kind=?", (kind,))
+
+    def reference_data(self, kind: str) -> dict | None:
+        row = self._one("SELECT version, payload, built_at FROM reference_data WHERE kind=?"
+                        " AND payload IS NOT NULL", (kind,))
+        if not row:
+            return None
+        try:
+            return {**row, "payload": json.loads(row["payload"])}
         except (TypeError, ValueError):
             return None
 

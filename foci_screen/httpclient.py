@@ -355,5 +355,22 @@ class HttpClient:
         self.stats["misses"] += 1
         return (resp.status_code, bytes(body))
 
+    def stream_lines(self, url: str, *, timeout: int = 120):
+        """Each line of a large text file as it arrives (bytes), for a bulk
+        export far bigger than anything held in memory or cached here —
+        OpenSanctions' runs to hundreds of megabytes. Same rate limiter and
+        identifying User-Agent as every other call. Raises when the request
+        fails or the answer is not a 200, so a half-read file is never taken
+        for a whole one by a caller that catches it."""
+        self.limiter.wait()
+        resp = self.session.get(url, timeout=timeout, stream=True)
+        try:
+            if resp.status_code != 200:
+                raise RuntimeError(f"{self._host(url)} answered {resp.status_code}")
+            self.stats["misses"] += 1
+            yield from resp.iter_lines(chunk_size=1 << 20)
+        finally:
+            resp.close()
+
     def post(self, url: str, **kw) -> dict:
         return self.request("POST", url, **kw)

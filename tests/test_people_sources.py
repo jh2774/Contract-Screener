@@ -10,6 +10,7 @@ import json
 import zipfile
 from types import SimpleNamespace
 
+import pytest
 from test_people import CIK, NEWEST, flags
 
 from foci_screen import people
@@ -133,11 +134,11 @@ def test_fara_is_read_once_a_day_and_an_outage_once_an_hour(tmp_path):
 
 
 class Api:
-    """offshoreleaks.icij.org and api.opensanctions.org, as stubs."""
+    """offshoreleaks.icij.org, as a stub."""
 
-    def __init__(self, icij=None, countries=None, opensanctions=None, status=200):
+    def __init__(self, icij=None, countries=None, status=200):
         self.icij, self.countries = icij or {}, countries or {}
-        self.opensanctions, self.status, self.calls = opensanctions or {}, status, []
+        self.status, self.calls = status, []
 
     def request(self, method, url, json_body=None, params=None, headers=None, **kw):
         self.calls.append((method, url, json_body, params, headers))
@@ -146,13 +147,9 @@ class Api:
         if url == ps.ICIJ_RECONCILE and method == "POST":
             return {"status": 200, "json": {q: {"result": self.icij.get(v["query"], [])}
                                             for q, v in json_body["queries"].items()}}
-        if url == ps.ICIJ_RECONCILE:
-            ids = json.loads(params["extend"])["ids"]
-            return {"status": 200, "json": {"rows": {
-                i: {"country_codes": [{"str": self.countries.get(i, "")}]} for i in ids}}}
-        return {"status": 200, "json": {"responses": {
-            pid: {"results": self.opensanctions.get(q["properties"]["name"][0], [])}
-            for pid, q in json_body["queries"].items()}}}
+        ids = json.loads(params["extend"])["ids"]
+        return {"status": 200, "json": {"rows": {
+            i: {"country_codes": [{"str": self.countries.get(i, "")}]} for i in ids}}}
 
 
 def test_offshore_leaks_needs_the_same_country_and_not_the_united_states():
@@ -175,49 +172,143 @@ def test_offshore_leaks_needs_the_same_country_and_not_the_united_states():
                                                 "limit": 5}
 
 
-def test_opensanctions_without_a_key_asks_nothing_and_says_so():
-    api = Api()
-    source = ps.OpenSanctions(api, "")
-    assert source.matches([current("Wei Ming Zhang")]) == {} and api.calls == []
-    assert source.coverage() == "OpenSanctions not checked: no OPENSANCTIONS_API_KEY set"
-    sources = ps.Sources(api, ".cache", "")
-    assert sources.unread() == set(), "left out on purpose is not an outage"
+@pytest.fixture(autouse=True)
+def fresh_opensanctions():
+    """Each test's database is its own: nothing loaded by another test is reused."""
+    ps._LOADED.update(version=None, by_names=None)
+    yield
+    ps._LOADED.update(version=None, by_names=None)
 
 
-SANCTIONED = {"id": "NK-1", "caption": "Wei Zhang", "score": 0.91, "match": True,
-              "properties": {"topics": ["sanction"], "country": ["cn"]}}
-PEP = {"id": "Q-2", "caption": "Omar Haddad", "score": 0.88, "match": True,
-       "properties": {"topics": ["role.pep"], "country": ["ae"]}}
+def ftm(id_, schema="Person", **props) -> bytes:
+    """One line of a FollowTheMoney entity file, as OpenSanctions writes it."""
+    return json.dumps({"id": id_, "schema": schema, "caption": (props.get("name") or [id_])[0],
+                       "datasets": ["test"], "properties": props}).encode()
 
 
-def test_opensanctions_needs_its_own_match_and_the_same_country():
-    api = Api(opensanctions={
-        "Wei Ming Zhang": [SANCTIONED, {**SANCTIONED, "id": "NK-2", "match": False}],
-        "Omar Haddad": [PEP, {**PEP, "id": "Q-3", "properties": {"topics": ["role.pep"],
-                                                                 "country": ["fr"]}}]})
-    found = ps.OpenSanctions(api, "a-test-key").matches(
-        [current("Wei Ming Zhang"), current("Omar Haddad")])
+OS_FILES = {
+    "sanctions": [
+        ftm("NK-1", name=["ZHANG, Wei"], alias=["Zhang Wei"], topics=["sanction"],
+            nationality=["cn"]),
+        ftm("NK-2", name=["Omar Haddad"], topics=["sanction"], country=["sy"]),
+        ftm("NK-3", schema="Company", name=["Haddad Trading LLC"], topics=["sanction"]),
+        ftm("NK-4", name=["Pierre Durand"], topics=["sanction.linked"], country=["fr"]),
+        b"not json at all, a stray line",
+    ],
+    "peps": [
+        ftm("Q-2", name=["Omar Haddad"], topics=["role.pep"], country=["ae"]),
+        ftm("Q-3", name=["Jean Martin"], topics=["role.pep"], country=["fr"]),
+        ftm("Q-4", name=["Ivan Petrov"], topics=["role.rca"], citizenship=["ru"]),
+        ftm("NK-1", name=["ZHANG, Wei"], topics=["role.pep"], country=["cn"]),
+        ftm("Q-5", schema="Position", name=["Deputy minister"], country=["ru"]),
+    ],
+}
+
+
+class OsFiles:
+    """data.opensanctions.org, as a stub: each collection's index.json and its
+    entities.ftm.json, streamed."""
+
+    def __init__(self, files=None, version="v1", fail=False):
+        self.files, self.version, self.fail = files or OS_FILES, version, fail
+        self.streamed: list[str] = []
+
+    def get(self, url, **kw):
+        return {"status": 200, "json": {"version": self.version}}
+
+    def stream_lines(self, url, **kw):
+        collection = url.split("/latest/")[1].split("/")[0]
+        self.streamed.append(collection)
+        if self.fail:
+            raise RuntimeError("data.opensanctions.org answered 503")
+        yield from self.files[collection]
+
+
+def load_opensanctions(store, files=None):
+    assert ps.OpenSanctionsData(OsFiles(files)).refresh(store, force=True) == "built"
+
+
+def test_the_bulk_files_are_read_for_the_people_that_matter():
+    assert ps.tier_codes() == {"cn", "hk", "mo", "cu", "ir", "kp", "ru", "ve", "by", "sy",
+                               "ae", "vg", "ky", "sc"}
+    built = {r[0]: r for r in ps.build_opensanctions(OS_FILES)["people"]}
+    assert set(built) == {"NK-1", "NK-2", "NK-4", "Q-2", "Q-4"}, \
+        "every sanctioned person; politically exposed ones of a tier's country; no companies"
+    assert built["NK-1"][2] == ["ZHANG, Wei", "Zhang Wei"], "names and aliases"
+    assert built["NK-1"][4] == ["role.pep", "sanction"], "in both collections: both reasons"
+    assert built["Q-4"][3] == ["ru"], "citizenship counts as a country"
+
+
+def test_the_bulk_files_are_read_once_a_day_and_an_outage_keeps_the_old_copy(tmp_path):
+    store = Store(str(tmp_path / "os.db"), tenant_id="default")
+    files = OsFiles()
+    data = ps.OpenSanctionsData(files)
+    assert data.refresh(store) == "built" and files.streamed == ["sanctions", "peps"]
+    assert data.refresh(store) == "not due", "a day has not passed"
+    info = store.reference_data_info(ps.OS_KIND)
+    assert info["note"] == "5 people" and info["version"] == "sanctions:v1;peps:v1"
+
+    with store._tx() as c:              # a day later, and nothing new published
+        c.execute("UPDATE reference_data SET built_at='2026-01-01T00:00:00Z',"
+                  " tried_at='2026-01-01T00:00:00Z'")
+    files.streamed.clear()
+    assert data.refresh(store) == "unchanged" and files.streamed == []
+
+    with store._tx() as c:              # a day later again, a new export, and an outage
+        c.execute("UPDATE reference_data SET built_at='2026-01-01T00:00:00Z',"
+                  " tried_at='2026-01-01T00:00:00Z'")
+    down = ps.OpenSanctionsData(OsFiles(version="v2", fail=True))
+    assert down.refresh(store) == "failed"
+    assert "503" in store.reference_data_info(ps.OS_KIND)["note"]
+    assert len(store.reference_data(ps.OS_KIND)["payload"]["people"]) == 5, "the old copy"
+    assert down.refresh(store) == "not due", "tried within the last two hours"
+    store.close()
+
+
+def test_opensanctions_needs_the_same_name_and_country(tmp_path):
+    store = Store(str(tmp_path / "os.db"), tenant_id="default")
+    load_opensanctions(store)
+    data = ps.OpenSanctionsData(OsFiles())
+    found = data.matches([current(n) for n in ("Wei Ming Zhang", "Omar Haddad", "Jane Roe")],
+                         store)
     zhang = found[people.person_id("Wei Ming Zhang")]
-    assert [h["id"] for h in zhang[0]] == ["NK-1"] and zhang[1] == [], "match false: dropped"
-    assert zhang[0][0]["said"] == ["sanctioned"]
+    assert [h["id"] for h in zhang[0]] == ["NK-1"] and zhang[1] == []
+    assert zhang[0][0]["said"] == ["a politically exposed person", "sanctioned"]
     haddad = found[people.person_id("Omar Haddad")]
-    assert [h["id"] for h in haddad[0]] == ["Q-2"] and [h["id"] for h in haddad[1]] == ["Q-3"]
-    _, _, body, _, headers = api.calls[0]
-    assert headers == {"Authorization": "ApiKey a-test-key"}
-    assert body["queries"][people.person_id("Wei Ming Zhang")]["properties"] == \
-        {"name": ["Wei Ming Zhang"], "country": ["china"]}
+    assert [h["id"] for h in haddad[0]] == ["Q-2"], "the UAE, as on the Form D"
+    assert [h["id"] for h in haddad[1]] == ["NK-2"], "Syria: most likely another person"
+    assert people.person_id("Jane Roe") not in found
     assert ps.opensanctions_tier(zhang[0][0], current("Wei Ming Zhang")) == "sanction"
-    assert ps.opensanctions_tier(haddad[0][0], current("Omar Haddad")) == "concern", "the UAE"
+    assert ps.opensanctions_tier(haddad[0][0], current("Omar Haddad")) == "concern"
     assert ps.opensanctions_tier(haddad[0][0], current("Jane Roe")) == "", "Texas"
+    assert data.coverage() == ""
+    store.close()
 
 
-def found_with_sources(tmp_path, api=None, key="a-test-key"):
+def test_without_its_data_opensanctions_is_said_not_checked(tmp_path):
+    store = Store(str(tmp_path / "os.db"), tenant_id="default")
+    sources = ps.Sources(SimpleNamespace(request=Api().request, get_bytes=Bulk().get_bytes),
+                         str(tmp_path))
+    sources.apply(people.ties(NEWEST, None), store=store)
+    assert sources.coverage() == ["OpenSanctions not checked: its data has not been loaded "
+                                  "yet; the site loads it once a day"]
+    assert sources.unread() == {"opensanctions"}, "what it found last time is kept"
+    store.close()
+
+
+def found_with_sources(tmp_path, api=None, store=None):
+    """people.ties with the three sources applied; OpenSanctions' data loaded
+    into `store` (a new one in tmp_path if none is given)."""
     api = api or Api(icij={"Omar Haddad": [{"id": "3", "name": "Omar Haddad"}]},
-                     countries={"3": "ARE"}, opensanctions={"Wei Ming Zhang": [SANCTIONED],
-                                                            "Omar Haddad": [PEP]})
+                     countries={"3": "ARE"})
+    if store is None:
+        store = Store(str(tmp_path / "os.db"), tenant_id="default")
+        load_opensanctions(store)
     http = SimpleNamespace(request=api.request, get_bytes=Bulk().get_bytes)
-    sources = ps.Sources(http, str(tmp_path), key)
-    return sources.apply(people.ties(NEWEST, None)), sources
+    sources = ps.Sources(http, str(tmp_path))
+    found = people.ties(NEWEST, None)
+    sources.apply(found, store=store)
+    return found, sources
 
 
 def test_the_documents_and_their_flags_name_no_one(tmp_path):
@@ -247,7 +338,7 @@ def test_a_registration_that_has_ended_is_rated_low(tmp_path):
         {"Registration Number": "7001", "Termination Date": "05/06/2023", "Name": "Roe, Jane",
          "State": "TX"}])
     http = SimpleNamespace(request=Api().request, get_bytes=Bulk(files).get_bytes)
-    found = ps.Sources(http, str(tmp_path), "").apply(people.ties(NEWEST, None))
+    found = ps.Sources(http, str(tmp_path)).apply(people.ties(NEWEST, None))
     [doc] = [d for d in people.documents(NEWEST, CIK, found=found) if d.meta["tie"] == "fara"]
     assert "the registration has ended" in doc.text
     assert {(s.rule_id, s.severity) for s in flags([doc])} == {("PERSON-FARA-01", "low")}
@@ -281,16 +372,23 @@ def test_the_screen_checks_them_and_says_what_it_could_not(tmp_path):
     entity = Entity(name="ACME DYNAMICS INC", uei="UEI1")
     label = "The company's people (Form D)"
 
-    _, sources = found_with_sources(tmp_path / "c1", key="")
+    # OpenSanctions' data not loaded yet: said, and not taken for "nothing".
+    _, sources = found_with_sources(tmp_path / "c1")
     screener = bare_screener(lists=lists_of(SDN_ZHANG), people_sources=sources)
     screener.store = store
     coverage: dict = {}
+    screener._gather(entity, ScreenOptions(agency="x", skip_web=True), lambda m: None,
+                     coverage)
+    assert coverage[label].startswith("not fully checked: OpenSanctions not checked: its "
+                                      "data has not been loaded yet")
+
+    load_opensanctions(store)
+    coverage = {}
     docs = screener._gather(entity, ScreenOptions(agency="x", skip_web=True), lambda m: None,
                             coverage)
-    assert coverage[label] == ("checked, except: OpenSanctions not checked: no "
-                               "OPENSANCTIONS_API_KEY set")
+    assert coverage[label] == "checked"
     assert {d.meta["tie"] for d in docs if d.source == "people"} == {
-        "place", "listed", "fara", "offshore"}
+        "place", "listed", "fara", "offshore", "opensanctions"}
     kept = {m["name"]: m for m in store.person_matches("UEI1").values()}
     assert kept["Jane Roe"]["fara"][0]["reg"] == "7001"
     assert kept["Omar Haddad"]["offshore"][0]["id"] == "3"
@@ -298,13 +396,13 @@ def test_the_screen_checks_them_and_says_what_it_could_not(tmp_path):
     # ICIJ down: said, and what it found last time is kept.
     down = Api(status=503)
     sources = ps.Sources(SimpleNamespace(request=down.request, get_bytes=Bulk().get_bytes),
-                         str(tmp_path / "c1"), "")
+                         str(tmp_path / "c1"))
     screener.people_sources = sources
     coverage = {}
     screener._gather(entity, ScreenOptions(agency="x", skip_web=True), lambda m: None,
                      coverage)
-    assert coverage[label].startswith("not fully checked: Offshore Leaks not checked: "
-                                      "offshoreleaks.icij.org answered 503")
+    assert coverage[label] == ("not fully checked: Offshore Leaks not checked: "
+                               "offshoreleaks.icij.org answered 503")
     kept = {m["name"]: m for m in store.person_matches("UEI1").values()}
     assert kept["Omar Haddad"]["offshore"][0]["id"] == "3"
     store.close()
@@ -336,5 +434,50 @@ def test_accounts_see_each_source(tmp_path, monkeypatch):
         "Authorization": "Bearer admin-key"}).json()["people"]}
     assert shown["Jane Roe"]["fara"][0]["registrant"] == "Roe, Jane"
     assert shown["Omar Haddad"]["offshore"][0]["id"] == "3"
-    assert shown["Wei Ming Zhang"]["opensanctions"][0]["said"] == ["sanctioned"]
-    assert {h["source"] for h in shown["Omar Haddad"]["same_name_only"]} == {"FARA"}
+    assert shown["Wei Ming Zhang"]["opensanctions"][0]["said"] == [
+        "a politically exposed person", "sanctioned"]
+    assert {h["source"] for h in shown["Omar Haddad"]["same_name_only"]} == {
+        "FARA", "OpenSanctions"}
+
+
+def test_a_bulk_file_is_streamed_and_a_failed_answer_is_an_error(tmp_path):
+    from foci_screen.httpclient import HttpClient
+    cfg = SimpleNamespace(user_agent="foci-screen tests", rate_limit_qps=1000,
+                          cache_dir=str(tmp_path))
+    client = HttpClient(cfg)
+
+    def answer(status):
+        closed = []
+        resp = SimpleNamespace(status_code=status, close=lambda: closed.append(True),
+                               iter_lines=lambda chunk_size: iter([b'{"id": "a"}', b'{}']))
+        client.session = SimpleNamespace(get=lambda url, timeout, stream: resp)
+        return closed
+    closed = answer(200)
+    assert list(client.stream_lines(ps.OS_FILE.format(collection="sanctions"))) == [
+        b'{"id": "a"}', b'{}'] and closed == [True]
+    answer(503)
+    with pytest.raises(RuntimeError, match="data.opensanctions.org answered 503"):
+        list(client.stream_lines(ps.OS_FILE.format(collection="sanctions")))
+
+
+def test_the_scheduler_loads_them_when_it_has_nothing_to_screen(tmp_path, monkeypatch):
+    import importlib
+
+    from fastapi.testclient import TestClient
+    for name in ("DATABASE_URL", "REDIS_URL", "CRON_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    for k, v in {"FOCI_DB": str(tmp_path / "w.db"), "FOCI_CACHE": str(tmp_path / "cache"),
+                 "FOCI_OUT": str(tmp_path / "out"), "FOCI_PUBLIC": "true"}.items():
+        monkeypatch.setenv(k, v)
+    from foci_screen.api import app as app_module
+    importlib.reload(app_module)
+    asked = []
+    monkeypatch.setattr(ps.OpenSanctionsData, "refresh",
+                        lambda self, store, force=False: asked.append(store) or "built")
+    c = TestClient(app_module.app)
+    assert c.post("/v1/schedule/watchlists").json()["status"] in (
+        "nothing due", "not a screening time")
+    assert asked == [], "FOCI_OPENSANCTIONS=off, as for every test"
+    monkeypatch.setenv("FOCI_OPENSANCTIONS", "daily")
+    c.post("/v1/schedule/watchlists")
+    assert len(asked) == 1

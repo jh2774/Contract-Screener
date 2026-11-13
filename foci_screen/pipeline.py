@@ -109,8 +109,7 @@ class Screener:
         self.exclusions = SAMExclusionsConnector(http, getattr(config, "cache_dir", ".cache"))
         # FARA, ICIJ's Offshore Leaks and OpenSanctions, for the company's people.
         self.people_sources = people_sources_mod.Sources(
-            http, getattr(config, "cache_dir", ".cache"),
-            getattr(config, "opensanctions_key", ""))
+            http, getattr(config, "cache_dir", ".cache"))
         self.uspto = USPTOConnector(http, config.uspto_api_key)
         self.patent_dataset = PatentAssignmentDataset(
             getattr(config, "patent_assignments_index", ""))
@@ -793,7 +792,7 @@ class Screener:
                 found = people_mod.ties(snapshot, lists)
                 # FARA, Offshore Leaks and OpenSanctions (people_sources.py).
                 if sources is not None:
-                    sources.apply(found)
+                    sources.apply(found, store=store)
                 # Kept for signed-in accounts, who see who matched and which
                 # entry. A source that could not be read keeps what the last
                 # screen found from it: an outage is not "no match".

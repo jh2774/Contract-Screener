@@ -373,6 +373,22 @@ def cmd_import_patent_assignments(args, cfg) -> int:
     return 0
 
 
+def cmd_refresh_people_data(args, cfg) -> int:
+    """Load OpenSanctions' people now, rather than at the scheduler's next
+    idle call (people_sources.py)."""
+    from . import people_sources
+    from .httpclient import HttpClient
+    from .store import Store
+
+    store = Store(cfg.dsn)
+    print("Reading OpenSanctions' sanctions and politically exposed persons files "
+          "(about 1.3 GB, streamed; a few minutes)...")
+    status = people_sources.OpenSanctionsData(HttpClient(cfg)).refresh(store, force=True)
+    info = store.reference_data_info(people_sources.OS_KIND) or {}
+    print(f"{status}: {info.get('note') or ''}")
+    return 0 if status in ("built", "unchanged") else 1
+
+
 # --------------------------------------------------------------------- entry
 
 def build_parser() -> argparse.ArgumentParser:
@@ -478,6 +494,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="where to write the index (default: $FOCI_PATENT_ASSIGNMENTS, "
                         "or patent_assignments.db)")
     u.set_defaults(func=cmd_import_patent_assignments)
+
+    r = sub.add_parser(
+        "refresh-people-data",
+        help="load OpenSanctions' sanctioned and politically exposed people now",
+        description="Streams OpenSanctions' bulk files (its FollowTheMoney format, free for "
+                    "non-commercial use) and stores the people the screen checks a "
+                    "contractor's directors and officers against. The site's scheduler "
+                    "does this once a day by itself; this does it now.")
+    r.set_defaults(func=cmd_refresh_people_data)
     return p
 
 

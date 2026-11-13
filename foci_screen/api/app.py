@@ -2711,7 +2711,25 @@ def scheduled_watchlist(request: Request, _tenant: str = Depends(scheduler_tenan
     site.note_job("screens", result["status"], worked=not idle)
     if idle:
         _rescore_old_findings(site)
+        _refresh_people_data(site)
     return result
+
+
+def _refresh_people_data(site: Store) -> None:
+    """OpenSanctions' people, rebuilt from its bulk files about once a day
+    (people_sources.py), on a scheduler call with no screen to run: reading
+    them takes a minute or two, too long for a screen to wait on."""
+    from .. import people_sources
+    from ..config import opensanctions_on
+    if not opensanctions_on():
+        return
+    try:
+        status = people_sources.OpenSanctionsData(_probe_client()).refresh(site)
+    except Exception as exc:            # noqa: BLE001 - housekeeping; the call still answers
+        log.warning("could not refresh OpenSanctions' data: %s", exc)
+        return
+    if status != "not due":
+        log.info("OpenSanctions' people: %s", status)
 
 
 def _rescore_old_findings(site: Store) -> None:

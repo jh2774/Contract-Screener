@@ -1486,14 +1486,18 @@ columns are added explicitly.
   Department's register of foreign agents under FARA, same name and state (`PERSON-FARA-01`,
   medium when a principal still active is in a foreign adversary, else low); ICIJ's Offshore
   Leaks Database, same name and country, outside the United States (`PERSON-OFFSHORE-01`,
-  low); and OpenSanctions, its own match and the same country (`PERSON-OPENSANCTIONS-01`:
-  high if sanctioned, medium for a politically exposed person or their relative or associate
-  with an address in either tier of countries, else low). Registering under FARA and holding an
-  offshore company are lawful, and the flags say so. FARA's files are read once a day and
-  ICIJ's API needs no key; OpenSanctions needs `OPENSANCTIONS_API_KEY`, free for
-  non-commercial use, and without it that one check is left out and the screen says so. A
-  source that does not answer is named in the screen's coverage, and what it found the last
-  time is kept. The flags name no one; who they are about is shown to signed-in accounts only,
+  low); and OpenSanctions — every person on its sanctions collection, and the politically
+  exposed persons, and their relatives and close associates, of either tier's countries —
+  same name and country (`PERSON-OPENSANCTIONS-01`: high if sanctioned, medium for a
+  politically exposed person or relative or associate, else low). Registering under FARA and
+  holding an offshore company are lawful, and the flags say so. None needs a key. FARA's files
+  are read once a day; ICIJ's reconciliation API as needed; OpenSanctions' bulk files, in its
+  FollowTheMoney format (free for non-commercial use), are too large to read during a screen
+  (about 1.3 GB), so a call of the screening schedule with nothing to screen streams them
+  about once a day and keeps the people that matter in the database (`reference_data`;
+  `foci-screen refresh-people-data` does it at once). A source that does not answer, or has
+  not been loaded yet, is named in the screen's coverage, and what it found the last time is
+  kept. The flags name no one; who they are about is shown to signed-in accounts only,
   and for now they raise no notice and go in no email (`people.py`).
 - **A company's finances are read for one question: how likely it is to need money soon.**
   New money is how foreign ownership or influence, and liens on patents, usually arrive. For a

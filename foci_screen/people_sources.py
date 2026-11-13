@@ -24,10 +24,11 @@ signed-in accounts as unconfirmed.
                   ICIJ's database says so.
 
   OpenSanctions   Sanctions lists worldwide, politically exposed persons and
-                  their relatives and close associates, through its match API,
-                  with a key (OPENSANCTIONS_API_KEY): free for non-commercial
-                  use, which is the site's. A match needs OpenSanctions' own
-                  "match" and the same country.
+                  their relatives and close associates: its bulk files, in its
+                  FollowTheMoney format, free for non-commercial use (the
+                  site's), no key. Built into the database once a day by the
+                  scheduler (`OpenSanctionsData.refresh`), not during a screen.
+                  A match needs the same name and the same country.
 
 Each says when it could not be read, and the screen's coverage note carries
 it, so an outage never reads as "nothing found".
@@ -40,6 +41,7 @@ import json
 import logging
 import time
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import people
@@ -270,6 +272,7 @@ class OffshoreLeaks:
         """{person_id: (same name and country, same name only)} for the people
         given, two requests a batch."""
         out: dict[str, tuple[list[dict], list[dict]]] = {}
+        self.unavailable = ""           # one screener asks for each contractor in turn
         for start in range(0, len(persons), ICIJ_BATCH):
             batch = persons[start:start + ICIJ_BATCH]
             queries = {f"q{i}": {"query": p["name"], "type": "Officer", "limit": 5}
@@ -322,10 +325,28 @@ class OffshoreLeaks:
 
 
 # ------------------------------------------------------------- OpenSanctions
+# Its bulk files, in its FollowTheMoney entity format — one JSON entity a
+# line, {"id", "schema", "caption", "properties": {"name": [...], "topics":
+# [...], "country": [...]}} — free to download for non-commercial use, no key
+# (opensanctions.org/docs/bulk). Too large to read during a screen (the
+# sanctions collection is ~360 MB, the politically exposed persons ~900 MB),
+# so a scheduler call with nothing else to do streams them once a day, keeps
+# the people that matter here, and stores that in the database for every
+# instance to read (`refresh`). The format is plain JSON lines; the
+# followthemoney package itself is not needed to read it, and would bring a
+# dozen dependencies into the site.
 
-OPENSANCTIONS_MATCH = "https://api.opensanctions.org/match/default"
-OPENSANCTIONS_ENTITY = "https://www.opensanctions.org/entities/{id}/"
-OPENSANCTIONS_BATCH = 20
+OS_FILE = "https://data.opensanctions.org/datasets/latest/{collection}/entities.ftm.json"
+OS_INDEX = "https://data.opensanctions.org/datasets/latest/{collection}/index.json"
+OS_COLLECTIONS = ("sanctions", "peps")
+OS_ENTITY = "https://www.opensanctions.org/entities/{id}/"
+OS_KIND = "opensanctions_people"
+OS_REBUILD_HOURS = 20          # once a day; OpenSanctions asks for no more than every 6 hours
+OS_RETRY_HOURS = 2             # after a failed try
+OS_BUILD_SECONDS = 230         # inside a scheduler call of at most 300
+OS_STALE_DAYS = 3
+OS_NAMES = 8                   # a person's names and aliases kept, at most
+_OS_PEP = {"role.pep", "role.rca"}
 # The topics that say why someone is in the database, in words.
 TOPICS = {"sanction": "sanctioned", "sanction.linked": "linked to a sanctioned party",
           "role.pep": "a politically exposed person",
@@ -334,62 +355,180 @@ TOPICS = {"sanction": "sanctioned", "sanction.linked": "linked to a sanctioned p
           "interest", "export.control": "under export controls", "mil": "military-linked"}
 
 
-class OpenSanctions:
+def tier_codes() -> set[str]:
+    """The FollowTheMoney country codes (ISO, lower case) of both tiers."""
+    names = {people.country_name(v) for v in {**people.STATUTORY, **people.LOWER}.values()}
+    return {code.lower() for code, name in ISO.items() if len(code) == 2 and name in names}
+
+
+def build_opensanctions(collections: dict, deadline: float = 0.0) -> dict:
+    """{"people": [[id, caption, names, countries, topics], ...]} from
+    FollowTheMoney entity lines by collection: every person in the sanctions
+    collection, and those politically exposed persons, or their relatives and
+    close associates, with a country in either tier — a politician elsewhere
+    of the same name as an American director is nobody's concern here.
+    Raises TimeoutError past `deadline` (time.monotonic())."""
+    codes = tier_codes()
+    needles = [f'"{c}"'.encode() for c in codes]
+    kept: dict[str, list] = {}
+    n = 0
+    for collection, lines in collections.items():
+        for line in lines:
+            n += 1
+            if deadline and n % 20000 == 0 and time.monotonic() > deadline:
+                raise TimeoutError(f"OpenSanctions' {collection} file was not read in time")
+            # Cheap tests on the raw line first: most of a file is not people,
+            # and most politically exposed persons are of other countries.
+            if b'"Person"' not in line:
+                continue
+            if collection != "sanctions" and not any(x in line for x in needles):
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("schema") != "Person" or not e.get("id"):
+                continue
+            props = e.get("properties") or {}
+            topics = set(props.get("topics") or [])
+            countries = {str(c).lower() for key in ("country", "nationality", "citizenship")
+                         for c in props.get(key) or []}
+            if collection != "sanctions" and not (topics & _OS_PEP and countries & codes):
+                continue
+            names = list(dict.fromkeys(str(x) for x in (props.get("name") or [])
+                                       + (props.get("alias") or [])))[:OS_NAMES]
+            if not names:
+                continue
+            old = kept.get(e["id"])
+            if old:                     # in both collections: one person, both reasons
+                old[3] = sorted(set(old[3]) | countries)
+                old[4] = sorted(set(old[4]) | topics)
+                continue
+            kept[e["id"]] = [e["id"], e.get("caption") or names[0], names,
+                             sorted(countries), sorted(topics)]
+    return {"people": list(kept.values())}
+
+
+# Loaded once a process, and again only when a newer copy has been built.
+_LOADED: dict = {"version": None, "by_names": None}
+
+
+class OpenSanctionsData:
     name = "opensanctions"
 
-    def __init__(self, http, api_key: str = "") -> None:
+    def __init__(self, http) -> None:
         self.http = http
-        self.api_key = api_key
-        self.unavailable = "" if api_key else "no OPENSANCTIONS_API_KEY set"
-        self.read = False
+        self.unavailable = ""
+        self.tried = False
+        self.built_at = ""
 
-    def matches(self, persons: list[dict]) -> dict[str, tuple[list[dict], list[dict]]]:
+    # ------------------------------------------------------------- building
+    def refresh(self, store, force: bool = False) -> str:
+        """Rebuild the stored copy if a day has passed: "built", "unchanged",
+        "not due" or "failed" (the reason noted with it, the old copy kept)."""
+        info = store.reference_data_info(OS_KIND) or {}
+        if not force and (info.get("built_at") or "") > _hours_ago(OS_REBUILD_HOURS):
+            return "not due"
+        if not force and not store.claim_reference_refresh(OS_KIND,
+                                                           _hours_ago(OS_RETRY_HOURS)):
+            return "not due"            # another instance is at it, or tried lately
+        try:
+            version = self._version()
+            current = store.reference_data(OS_KIND) if version == info.get("version") else None
+            if current and not force:
+                # The same export as last time: only the date it was checked moves.
+                store.save_reference_data(OS_KIND, version, json.dumps(
+                    current["payload"], separators=(",", ":")), note=info.get("note") or "")
+                return "unchanged"
+            deadline = time.monotonic() + OS_BUILD_SECONDS
+            built = build_opensanctions(
+                {c: self.http.stream_lines(OS_FILE.format(collection=c), timeout=120)
+                 for c in OS_COLLECTIONS}, deadline)
+            store.save_reference_data(OS_KIND, version,
+                                      json.dumps(built, separators=(",", ":")),
+                                      note=f"{len(built['people']):,} people")
+            log.info("OpenSanctions: %d people kept (%s)", len(built["people"]), version)
+            return "built"
+        except Exception as exc:        # an outage must not sink the scheduler's call
+            log.warning("OpenSanctions refresh failed: %s", exc)
+            store.note_reference_data(OS_KIND, f"{type(exc).__name__}: {exc}"[:240])
+            return "failed"
+
+    def _version(self) -> str:
+        """Both collections' export versions, from their small index.json, so an
+        export already read is not read again."""
+        out = []
+        for c in OS_COLLECTIONS:
+            resp = self.http.get(OS_INDEX.format(collection=c), use_cache=False, timeout=30,
+                                 max_retries=2)
+            data = resp.get("json") if isinstance(resp.get("json"), dict) else {}
+            out.append(f"{c}:{data.get('version') or data.get('last_export') or '?'}")
+        return ";".join(out)
+
+    # ------------------------------------------------------------- matching
+    def index(self, store) -> dict | None:
+        self.tried, self.unavailable = True, ""     # a screener asks for each contractor
+        info =store.reference_data_info(OS_KIND) if store is not None else None
+        if not info or not info.get("built_at"):
+            self.unavailable = ("its data has not been loaded yet; the site loads it "
+                                "once a day" + (f" (last try: {info['note']})"
+                                                if info and info.get("note") else ""))
+            return None
+        if _LOADED["version"] != (info["version"], info["built_at"]):
+            row = store.reference_data(OS_KIND)
+            if not row:
+                self.unavailable = "its stored data could not be read"
+                return None
+            by_names: dict = {}
+            for rec in row["payload"].get("people") or []:
+                for key in {frozenset(parts[:2]) for parts in map(people.name_parts, rec[2])
+                            if parts}:
+                    by_names.setdefault(key, []).append(rec)
+            _LOADED.update(version=(info["version"], info["built_at"]), by_names=by_names)
+        self.built_at = info["built_at"]
+        return _LOADED["by_names"]
+
+    def matches(self, persons: list[dict], store) -> dict[str, tuple[list[dict], list[dict]]]:
+        """{person_id: (same name and country, same name only)}."""
         out: dict[str, tuple[list[dict], list[dict]]] = {}
-        if not self.api_key:
+        by_names = self.index(store) if persons else None
+        if by_names is None:
             return out
-        for start in range(0, len(persons), OPENSANCTIONS_BATCH):
-            batch = persons[start:start + OPENSANCTIONS_BATCH]
-            queries = {}
-            for p in batch:
-                props = {"name": [p["name"]]}
-                mine = people.person_country(p.get("place_code") or "")
-                if mine:
-                    props["country"] = [mine]
-                queries[p["person_id"]] = {"schema": "Person", "properties": props}
-            resp = self.http.request("POST", OPENSANCTIONS_MATCH,
-                                     json_body={"queries": queries},
-                                     headers={"Authorization": f"ApiKey {self.api_key}"},
-                                     timeout=30, max_retries=2, cache_ttl=DAY)
-            data = resp.get("json")
-            if resp.get("status") != 200 or not isinstance(data, dict):
-                self.unavailable = f"api.opensanctions.org answered {resp.get('status')}"
-                return out
-            self.read = True
-            for p in batch:
-                mine = people.person_country(p.get("place_code") or "")
-                confirmed, unconfirmed = [], []
-                results = ((data.get("responses") or {}).get(p["person_id"]) or {}).get(
-                    "results") or []
-                for r in results:
-                    if not r.get("match"):
-                        continue
-                    props = r.get("properties") or {}
-                    theirs = {people.country_name(c) for key in ("country", "nationality",
-                                                                 "citizenship")
-                              for c in props.get(key) or []}
-                    topics = [t for t in props.get("topics") or [] if t in TOPICS]
-                    hit = {"id": r.get("id"), "caption": r.get("caption") or "",
-                           "score": r.get("score"), "topics": topics,
-                           "said": [TOPICS[t] for t in topics],
-                           "countries": sorted(people.said(c) for c in theirs if c),
-                           "url": OPENSANCTIONS_ENTITY.format(id=r.get("id"))}
-                    (confirmed if mine and mine in theirs else unconfirmed).append(hit)
-                if confirmed or unconfirmed:
-                    out[p["person_id"]] = (confirmed, unconfirmed)
+        for p in persons:
+            parts = people.name_parts(p.get("name") or "")
+            if not parts:
+                continue
+            mine = people.person_country(p.get("place_code") or "")
+            confirmed, unconfirmed, seen = [], [], set()
+            for oid, caption, names, countries, topics in by_names.get(
+                    frozenset(parts[:2]), []):
+                if oid in seen or not any(people.same_name(p["name"], n) for n in names):
+                    continue
+                seen.add(oid)
+                theirs = {people.country_name(c) for c in countries}
+                said_topics = [t for t in topics if t in TOPICS]
+                hit = {"id": oid, "caption": caption, "topics": said_topics,
+                       "said": [TOPICS[t] for t in said_topics],
+                       "countries": sorted(people.said(c) for c in theirs if c),
+                       "url": OS_ENTITY.format(id=oid)}
+                (confirmed if mine and mine in theirs else unconfirmed).append(hit)
+            if confirmed or unconfirmed:
+                out[p["person_id"]] = (confirmed, unconfirmed)
         return out
 
     def coverage(self) -> str:
-        return f"OpenSanctions not checked: {self.unavailable}" if self.unavailable else ""
+        if not self.tried:
+            return ""
+        if self.unavailable:
+            return f"OpenSanctions not checked: {self.unavailable}"
+        if self.built_at and self.built_at < _hours_ago(OS_STALE_DAYS * 24):
+            return f"OpenSanctions checked against its data of {self.built_at[:10]}"
+        return ""
+
+
+def _hours_ago(hours: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
 
 
 def opensanctions_tier(hit: dict, person: dict) -> str:
@@ -406,17 +545,17 @@ def opensanctions_tier(hit: dict, person: dict) -> str:
 class Sources:
     """The three, for one screen."""
 
-    def __init__(self, http, cache_dir: str = ".cache", opensanctions_key: str = "") -> None:
+    def __init__(self, http, cache_dir: str = ".cache") -> None:
         self.fara = Fara(http, cache_dir)
         self.offshore = OffshoreLeaks(http)
-        self.opensanctions = OpenSanctions(http, opensanctions_key)
+        self.opensanctions = OpenSanctionsData(http)
 
-    def apply(self, found: list[dict]) -> list[dict]:
+    def apply(self, found: list[dict], store=None) -> list[dict]:
         """`found` (people.ties) with each source's matches added, for the
-        people on the newest Form D."""
+        people on the newest Form D. `store`: where OpenSanctions' data is."""
         current = [p for p in found if p["current"]]
         offshore = self.offshore.matches(current) if current else {}
-        sanctions = self.opensanctions.matches(current) if current else {}
+        sanctions = self.opensanctions.matches(current, store) if current else {}
         for p in found:
             fara_yes, fara_maybe = self.fara.matches(p) if p["current"] else ([], [])
             off_yes, off_maybe = offshore.get(p["person_id"], ([], []))
@@ -433,14 +572,14 @@ class Sources:
                             self.opensanctions.coverage()) if c]
 
     def unread(self) -> set[str]:
-        """The sources asked that did not answer — not one left out on purpose
-        (no OpenSanctions key) — by their key in a person's matches."""
+        """The sources asked that could not be read, by their key in a
+        person's matches."""
         out = set()
         if self.fara.tried and self.fara._index is None:
             out.add("fara")
         if self.offshore.unavailable:
             out.add("offshore")
-        if self.opensanctions.api_key and self.opensanctions.unavailable:
+        if self.opensanctions.tried and self.opensanctions.unavailable:
             out.add("opensanctions")
         return out
 

@@ -91,6 +91,14 @@ def _writable(name: str, default: str, on_vercel: str) -> str:
     return _env(name) or (on_vercel if _on_vercel() else default)
 
 
+def opensanctions_on() -> bool:
+    """Whether the scheduler loads OpenSanctions' bulk files once a day
+    (people_sources.py). FOCI_OPENSANCTIONS=off for a site that would rather
+    not fetch about 1.3 GB a day — and for the tests, which must not. Read
+    when asked, not at start-up."""
+    return _env("FOCI_OPENSANCTIONS", "daily").strip().lower() != "off"
+
+
 def load_dotenv(path: str | Path = ".env") -> None:
     """Minimal .env loader so we don't take a dependency on python-dotenv."""
     p = Path(path)
@@ -114,9 +122,6 @@ class Config:
     sam_api_key: str = field(default_factory=lambda: _env("SAM_API_KEY"))
     uspto_api_key: str = field(default_factory=lambda: _env("USPTO_API_KEY"))
     trade_gov_key: str = field(default_factory=lambda: _env("TRADE_GOV_API_KEY"))
-    # OpenSanctions' match API, for the people a contractor names
-    # (people_sources.py); free for non-commercial use, by request.
-    opensanctions_key: str = field(default_factory=lambda: _env("OPENSANCTIONS_API_KEY"))
 
     # --- storage ---
     db_path: str = field(default_factory=lambda: _writable(
