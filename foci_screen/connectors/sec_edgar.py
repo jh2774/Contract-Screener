@@ -339,7 +339,8 @@ class EdgarConnector:
     # ------------------------------------------------------- full-text search
     def full_text_search(self, company_name: str, cik: str = "",
                          queries: list[str] | None = None, forms: str = "",
-                         limit: int = 5) -> list[Document]:
+                         limit: int = 5, since: str = "",
+                         report: dict | None = None) -> list[Document]:
         """Find filings by THIS entity whose text contains IP-collateral language.
 
         Two non-obvious requirements, both learned the hard way:
@@ -359,11 +360,19 @@ class EdgarConnector:
             return []
         out: list[Document] = []
         seen: set[str] = set()
+        # `report["answered"]`: whether EDGAR answered every search and gave
+        # every hit's text — so "nothing found" can be told from "not read".
+        if report is not None:
+            report["answered"] = True
         for q in (queries or IP_COLLATERAL_QUERIES):
             params = {"q": q, "ciks": cik}
             if forms:
                 params["forms"] = forms
+            if since:                       # YYYY-MM-DD: filed on or after
+                params.update({"dateRange": "custom", "startdt": since})
             resp = self.http.get(FTS, params=params)
+            if report is not None and resp.get("status") != 200:
+                report["answered"] = False
             data = resp.get("json") or {}
             hits = ((data.get("hits") or {}).get("hits") or [])
             for h in hits[:limit]:
@@ -383,6 +392,8 @@ class EdgarConnector:
                     # No verifiable source text -> no document. Reporting the
                     # hit without its text would mean flagging on the strength
                     # of our own query.
+                    if report is not None:
+                        report["answered"] = False
                     continue
                 names = ", ".join(src.get("display_names") or [])
                 out.append(Document(

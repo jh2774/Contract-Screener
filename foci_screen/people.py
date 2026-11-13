@@ -211,7 +211,8 @@ def _entry_countries(e: sl.PersonEntry) -> set[str]:
     return {c for c in found if c}
 
 
-def _person_country(code: str) -> str:
+def person_country(code: str) -> str:
+    """A person's country, from the EDGAR code of their address."""
     if edgar_codes.is_domestic(code):
         return "united states"
     return country_name(edgar_codes.place_name(code)) if code else ""
@@ -221,7 +222,7 @@ def _same_place(person: dict, e: sl.PersonEntry) -> bool:
     """The second identifier: the list gives the person's country — and, in
     the United States, a listed address in the same state."""
     code = person.get("place_code") or ""
-    country = _person_country(code)
+    country = person_country(code)
     if not country or country not in _entry_countries(e):
         return False
     if country != "united states":
@@ -363,4 +364,45 @@ def documents(snapshot: dict, cik: str, lists=None,
                 meta={"tie": "listed", "list": hit["list"], "role": p["role"],
                       "filed": filed, "person": p["person_id"],
                       "has_birth_date": bool(hit["dates_of_birth"])}))
+        lead = f"The company's Form D filed {filed} (Item 3, related persons) names {role}"
+        for hit in p.get("fara") or []:
+            active = [x for x in hit["principals"] if not x["terminated"]] or hit["principals"]
+            countries = sorted({x["country"].title() for x in active if x["country"]})
+            level = ("statutory" if any(x["tier"] == "statutory" for x in active) else
+                     "lower" if any(x["tier"] == "lower" for x in active) else "")
+            out.append(Document(
+                source=SOURCE, key=f"people:{cik}:{p['person_id']}:fara:{hit['reg']}",
+                title=f"Form D filed {filed}: {role} with the same name and state as a person "
+                      f"registered under FARA",
+                url=url, published=filed, doc_type="person_fara",
+                text=(f"{lead} with the same name, and the same state, as a person who "
+                      f"{hit['kind']} under the Foreign Agents Registration Act"
+                      + (f", for principals in {', '.join(countries)}" if countries else "")
+                      + (" (the registration has ended)" if hit["terminated"] else "") + "."),
+                meta={"tie": "fara", "tier": "" if hit["terminated"] else level,
+                      "role": p["role"], "filed": filed, "person": p["person_id"],
+                      "countries": countries}))
+        for hit in p.get("offshore") or []:
+            out.append(Document(
+                source=SOURCE, key=f"people:{cik}:{p['person_id']}:offshore:{hit['id']}",
+                title=f"Form D filed {filed}: {role} with the same name and country as an "
+                      f"officer in ICIJ's Offshore Leaks Database",
+                url=url, published=filed, doc_type="person_offshore",
+                text=(f"{lead} with the same name, and the same country "
+                      f"({', '.join(hit['countries']) or p['country']}), as an officer of "
+                      f"offshore companies or trusts in ICIJ's Offshore Leaks Database."),
+                meta={"tie": "offshore", "role": p["role"], "filed": filed,
+                      "person": p["person_id"]}))
+        for hit in p.get("opensanctions") or []:
+            from .people_sources import opensanctions_tier
+            said = "; ".join(hit["said"]) or "in its database"
+            out.append(Document(
+                source=SOURCE, key=f"people:{cik}:{p['person_id']}:os:{hit['id']}",
+                title=f"Form D filed {filed}: {role} with the same name and country as a "
+                      f"person OpenSanctions lists",
+                url=url, published=filed, doc_type="person_opensanctions",
+                text=(f"{lead} with the same name, and the same country, as a person "
+                      f"OpenSanctions lists as {said}."),
+                meta={"tie": "opensanctions", "tier": opensanctions_tier(hit, p),
+                      "role": p["role"], "filed": filed, "person": p["person_id"]}))
     return out

@@ -504,6 +504,13 @@ an email alert list has to be set up again.
 
 * **Other keys** you may have — `SAM_API_KEY`, `USPTO_API_KEY` — go in Vercel's
   Environment Variables too.
+* **`OPENSANCTIONS_API_KEY`**, for checking the people a contractor's Form D names against
+  sanctions lists worldwide and politically exposed persons. OpenSanctions gives keys free
+  for non-commercial use: request one through OpenSanctions' API page on opensanctions.org,
+  saying it is for Concord's non-commercial screening of defense contractors. Put it in Vercel's
+  Environment Variables and redeploy. Without it, the people are still checked against the
+  U.S. lists, FARA and ICIJ's Offshore Leaks, which need no key, and the screen says that
+  OpenSanctions was left out.
 * **Supabase's Data API.** This site does not use it, and keeps its tables in a schema the
   Data API does not publish (`foci`). To switch the Data API off altogether: in Supabase,
   open the project → **Integrations** → **Data API** → turn **Enable Data API** off.

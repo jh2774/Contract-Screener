@@ -114,6 +114,9 @@ class Config:
     sam_api_key: str = field(default_factory=lambda: _env("SAM_API_KEY"))
     uspto_api_key: str = field(default_factory=lambda: _env("USPTO_API_KEY"))
     trade_gov_key: str = field(default_factory=lambda: _env("TRADE_GOV_API_KEY"))
+    # OpenSanctions' match API, for the people a contractor names
+    # (people_sources.py); free for non-commercial use, by request.
+    opensanctions_key: str = field(default_factory=lambda: _env("OPENSANCTIONS_API_KEY"))
 
     # --- storage ---
     db_path: str = field(default_factory=lambda: _writable(

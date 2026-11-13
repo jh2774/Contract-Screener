@@ -41,7 +41,8 @@ years; the card says so instead.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik10}.json"
 SOURCE = "financials"
@@ -310,6 +311,96 @@ def indicators(stmt: dict) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------ going concern
+# When a company's auditor, or its management, doubts it can keep going for
+# another year, its 10-K or 10-Q must say so (ASC 205-40), in words close to
+# "these conditions raise substantial doubt about the Company's ability to
+# continue as a going concern". It is the plainest public sign that money is
+# needed. Found with EDGAR's full-text search, the filing then read: what is
+# quoted is the filing's own sentence, never the search phrase.
+
+GOING_CONCERN_QUERY = '"substantial doubt" "going concern"'
+GOING_CONCERN_FORMS = "10-K,10-K/A,10-Q,10-Q/A,20-F"
+GOING_CONCERN_MONTHS = 18
+_DOUBT = re.compile(r"\bsubstantial\s+doubt\b", re.I)
+_LONGEST = 600                         # past this it is a table or headings, not a sentence
+# A risk factor's "could raise substantial doubt", not a doubt raised.
+_HYPOTHETICAL = re.compile(
+    r"\b(could|may|might|would|if)\b(\s+\w+){0,4}\s+(raise|be|exist|cause)", re.I)
+_RAISED = re.compile(r"\b(raises?|raised|there is|there was|exists?|existed)\b(\s+\w+){0,2}\s+"
+                     r"substantial doubt|substantial doubt (exists|existed|remains)", re.I)
+_ALLEVIATED = re.compile(r"alleviat|\bno substantial doubt\b|\bnot raise substantial doubt\b|"
+                         r"\bno longer\b[^.]*substantial doubt", re.I)
+
+
+def going_concern_in(text: str) -> tuple[str, str]:
+    """("raised" | "alleviated" | "", the sentence that says so) for a
+    filing's text. A doubt raised outweighs one alleviated; a risk factor's
+    "could" is neither."""
+    best = ("", "")
+    for sentence in _doubt_sentences(text or ""):
+        # Only what leads up to the doubt decides whether it is a risk
+        # factor's "could raise": an auditor's sentence often ends "...any
+        # adjustments that might be necessary", which says nothing of it.
+        lead = sentence[:sentence.lower().find("substantial doubt")]
+        if _ALLEVIATED.search(sentence):
+            if not best[0]:
+                best = ("alleviated", sentence)
+        elif _RAISED.search(sentence) and not _HYPOTHETICAL.search(lead):
+            return "raised", sentence
+    return best
+
+
+def _doubt_sentences(text: str):
+    """Each sentence that says "substantial doubt" and "going concern", once.
+    Found from the phrase outwards, a few hundred characters either way: a
+    10-K runs to megabytes, and a pattern that scanned for whole sentences
+    would read its tables over and over."""
+    seen = set()
+    for m in _DOUBT.finditer(text):
+        back = max(text.rfind(c, max(0, m.start() - _LONGEST), m.start()) for c in ".!?")
+        ahead = [i for i in (text.find(c, m.end(), m.end() + _LONGEST) for c in ".!?")
+                 if i != -1]
+        if not ahead:
+            continue
+        sentence = " ".join(text[back + 1:min(ahead) + 1].split())
+        if len(sentence) > _LONGEST or sentence in seen:
+            continue
+        seen.add(sentence)
+        if "going concern" in sentence.lower():
+            yield sentence
+
+
+def going_concern(filings: list) -> dict | None:
+    """The newest filing that says so, from documents the full-text search
+    returned (each with the filing's own text): {kind, sentence, form, filed,
+    url}, or None."""
+    for doc in sorted(filings or [], key=lambda d: d.published or "", reverse=True):
+        kind, sentence = going_concern_in(doc.text)
+        if kind:
+            return {"kind": kind, "sentence": sentence, "form": doc.doc_type or "",
+                    "filed": doc.published or "", "url": doc.url or ""}
+    return None
+
+
+def going_concern_indicator(found: dict | None) -> list[dict]:
+    if not found:
+        return []
+    if found["kind"] == "raised":
+        return [{"id": "FIN-GOING-CONCERN-01", "level": "medium",
+                 "title": "Its filings doubt it can keep going another year",
+                 "summary": f"The company's {found['form']} filed {found['filed']} says: "
+                            f"“{found['sentence'][:420]}” A company whose own "
+                            f"filings doubt it can continue for a year needs new money soon, "
+                            f"and has little choice over where it comes from."}]
+    return [{"id": "FIN-GOING-CONCERN-01", "level": "low",
+             "title": "Its filings raised a doubt it could keep going, then set it aside",
+             "summary": f"The company's {found['form']} filed {found['filed']} says: "
+                        f"“{found['sentence'][:420]}” The doubt was raised and then "
+                        f"answered by its plans — which usually means new money it expects "
+                        f"to raise or borrow."}]
+
+
 # ------------------------------------------------------------ private companies
 
 def _months(a: date, b: date) -> float:
@@ -381,16 +472,25 @@ def fetch(http, cik: str) -> dict | None:
     return resp.get("json")
 
 
+def going_concern_since(now: datetime | None = None) -> str:
+    now = now or datetime.now(timezone.utc)
+    return (now - timedelta(days=GOING_CONCERN_MONTHS * 30)).strftime("%Y-%m-%d")
+
+
 def outlook(facts: dict | None, snapshot: dict | None, cik: str = "",
-            now: datetime | None = None) -> dict:
+            now: datetime | None = None, filings: list | None = None) -> dict:
     """Everything the card shows and the flags come from: the statements when
-    there are any, else the Form D record."""
+    there are any, else the Form D record; and a going-concern doubt in
+    `filings`, the full-text search's 10-Ks and 10-Qs."""
     stmt = statements(facts, now)
     found = indicators(stmt)
     fd = form_d(snapshot, now)
     if stmt.get("source") != "xbrl" or stmt.get("stale"):
         found += form_d_indicators(fd)
-    return {"cik": cik, "statements": stmt, "form_d": fd, "indicators": found}
+    doubt = going_concern(filings)
+    found += going_concern_indicator(doubt)
+    return {"cik": cik, "statements": stmt, "form_d": fd, "going_concern": doubt,
+            "indicators": found}
 
 
 def documents(result: dict, key: str) -> list:
@@ -398,13 +498,26 @@ def documents(result: dict, key: str) -> list:
     same reading of the same year is not news; a new year's is."""
     from .models import Document
     stmt, fd = result.get("statements") or {}, result.get("form_d") or {}
+    doubt = result.get("going_concern") or {}
     period = stmt.get("balance_sheet_date") or stmt.get("year_end") or fd.get("latest_filed")
     who = stmt.get("company") or fd.get("company") or ""
-    return [Document(source=SOURCE, key=f"fin:{key}:{i['id']}:{period}",
-                     title=i["title"], text=i["summary"], published=period or "",
-                     doc_type="financial_outlook",
-                     url=(f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK="
-                          f"{result['cik']}" if result.get("cik") else ""),
-                     meta={"indicator": i["id"], "level": i["level"], "company": who,
-                           "period": period or ""})
-            for i in result.get("indicators") or []]
+    company_url = (f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK="
+                   f"{result['cik']}" if result.get("cik") else "")
+    out = []
+    for i in result.get("indicators") or []:
+        # A going-concern doubt is the filing's, dated by it; the rest are
+        # readings of a period.
+        when = doubt.get("filed") if i["id"] == "FIN-GOING-CONCERN-01" else period
+        # Where it is read from, for the flag to say: the doubt names its
+        # filing already.
+        origin = ("" if i["id"] == "FIN-GOING-CONCERN-01" else
+                  f"From the Form D notices of {who}." if i["id"].startswith("FIN-RAISE")
+                  else f"From the financial statements of {who}.") if who else ""
+        out.append(Document(
+            source=SOURCE, key=f"fin:{key}:{i['id']}:{when}", title=i["title"],
+            text=i["summary"], published=when or "", doc_type="financial_outlook",
+            url=(doubt.get("url") or company_url) if i["id"] == "FIN-GOING-CONCERN-01"
+            else company_url,
+            meta={"indicator": i["id"], "level": i["level"], "company": who,
+                  "period": when or "", "origin": origin}))
+    return out

@@ -2060,9 +2060,10 @@ def entity_people(entity_key: str, request: Request, authorization: str = Header
                   x_api_key: str = Header(default=""),
                   store: Store = Depends(tenant_store)) -> dict:
     """The people the contractor's Form D names — directors, executive officers,
-    promoters — each with their address's tier and what the U.S. lists gave
-    at the last screen: an individual with the same name and country, or the
-    same name only. For signed-in accounts only (people.py says why)."""
+    promoters — each with their address's tier and what the last screen found:
+    on the U.S. lists, FARA's register, ICIJ's Offshore Leaks and OpenSanctions,
+    a record with the same name and a second detail that agrees, or the same
+    name only. For signed-in accounts only (people.py says why)."""
     if not _may_see_people(request, authorization, x_api_key):
         raise HTTPException(401, PEOPLE_SIGN_IN)
     key = entity_key.upper()
@@ -2080,6 +2081,10 @@ def entity_people(entity_key: str, request: Request, authorization: str = Header
                                                         acc=p["accession"].replace("-", ""))
                               if p["accession"] else ""),
                       "listed": m.get("listed") or [],
+                      # FARA, ICIJ's Offshore Leaks, OpenSanctions (people_sources.py)
+                      "fara": m.get("fara") or [],
+                      "offshore": m.get("offshore") or [],
+                      "opensanctions": m.get("opensanctions") or [],
                       "same_name_only": m.get("same_name_only") or [],
                       "lists_checked_at": m.get("screened_at")})
     return {"entity_key": key, "linked": True, "cik": cik,

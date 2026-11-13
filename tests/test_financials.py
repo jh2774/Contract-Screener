@@ -137,6 +137,8 @@ def test_statements_come_first_and_the_form_d_stands_in_for_them():
     assert with_statements["indicators"] == [], "the statements say nothing is needed"
     without = fin.outlook(None, PRIVATE, "1", NOW)
     assert {i["id"] for i in without["indicators"]} == {"FIN-RAISE-01", "FIN-RAISE-02"}
+    assert all("From the Form D notices of ACME DYNAMICS INC." in s.summary
+               for s in flags(without)), "not its financial statements: it has none"
 
 
 # ------------------------------------------------------------------ the flags
@@ -251,3 +253,127 @@ def test_the_reading_is_on_the_page(tmp_path, monkeypatch):
     body = c.get("/v1/entities/UEI1/financials").json()
     assert body["read"] is True and body["statements"]["source"] == "xbrl"
     assert {i["id"] for i in body["indicators"]} >= {"FIN-MATURITY-01"}
+
+
+# ------------------------------------------------------------ going concern
+
+AUDITOR = ("The accompanying financial statements have been prepared assuming that the "
+           "Company will continue as a going concern. As discussed in Note 2, the Company has "
+           "suffered recurring losses from operations and has a net capital deficiency that "
+           "raise substantial doubt about its ability to continue as a going concern. The "
+           "financial statements do not include any adjustments that might result from the "
+           "outcome of this uncertainty.")
+ONE_SENTENCE = ("These conditions raise substantial doubt about the Company's ability to "
+                "continue as a going concern within one year after the date that the financial "
+                "statements are issued, and the financial statements do not include any "
+                "adjustments that might be necessary should the Company be unable to continue.")
+RISK_FACTOR = ("If we are unable to raise additional capital, there could be substantial doubt "
+               "about our ability to continue as a going concern. Our auditors may issue an "
+               "opinion that raises substantial doubt about our ability to continue as a going "
+               "concern.")
+ALLEVIATED = ("Management's plans, including the credit facility entered into in May, "
+              "alleviate the substantial doubt about the Company's ability to continue as a "
+              "going concern.")
+
+
+@pytest.mark.parametrize("text,kind", [
+    (AUDITOR, "raised"),
+    (ONE_SENTENCE, "raised"),          # "might be necessary" after the doubt says nothing
+    (RISK_FACTOR, ""),                 # a risk factor's "could", and "may issue"
+    (ALLEVIATED, "alleviated"),
+    (ALLEVIATED + " " + AUDITOR, "raised"),
+    ("Nothing here about it.", ""),
+])
+def test_a_doubt_raised_is_told_from_one_imagined(text, kind):
+    found, sentence = fin.going_concern_in(text)
+    assert found == kind
+    if kind == "raised":
+        assert sentence.startswith(("As discussed in Note 2", "These conditions"))
+        assert "prepared assuming" not in sentence, "the sentence, not the paragraph"
+
+
+def test_a_long_filing_is_read_from_the_phrase_outwards():
+    """A 10-K's tables run for pages without a full stop."""
+    text = "Revenue 1 2 3 Cost 4 5 6 " * 40_000 + AUDITOR + " substantial doubt " * 3
+    assert fin.going_concern_in(text)[0] == "raised"
+
+
+def filed(text, when, form="10-K", acc="0001-26-1"):
+    from foci_screen.models import Document
+    return Document(source="sec_edgar", key=f"fts:{acc}", title="ACME 10-K", text=text,
+                    published=when, doc_type=form,
+                    url=f"https://www.sec.gov/Archives/edgar/data/1/{acc}.htm")
+
+
+def test_the_newest_filing_that_says_so_and_its_flag():
+    doubt = fin.going_concern([filed(AUDITOR, "2025-03-01", acc="a"),
+                               filed(RISK_FACTOR, "2026-08-10", "10-Q", acc="b"),
+                               filed(ONE_SENTENCE, "2026-05-09", "10-Q", acc="c")])
+    assert (doubt["kind"], doubt["form"], doubt["filed"]) == ("raised", "10-Q", "2026-05-09")
+    result = fin.outlook(HEALTHY, None, "1", NOW, filings=[filed(ONE_SENTENCE, "2026-05-09",
+                                                                  "10-Q", acc="c")])
+    [signal] = flags(result)
+    assert (signal.rule_id, signal.severity, signal.category) == \
+        ("FIN-GOING-CONCERN-01", "medium", "FINANCE")
+    assert "These conditions raise substantial doubt" in signal.summary
+    assert "financial statements of" not in signal.summary, "it names its own filing"
+    assert signal.source_url.endswith("/c.htm"), "the filing itself"
+    eased = fin.outlook(HEALTHY, None, "1", NOW, filings=[filed(ALLEVIATED, "2026-08-10")])
+    assert [(s.rule_id, s.severity) for s in flags(eased)] == [("FIN-GOING-CONCERN-01", "low")]
+    assert fin.going_concern_since(NOW) == "2025-05-22", "a year and a half back"
+
+
+def test_the_screen_searches_its_own_filings_for_it(tmp_path):
+    from test_screening_quality import bare_screener
+
+    from foci_screen.pipeline import ScreenOptions
+    store = Store(str(tmp_path / "g.db"), tenant_id="default")
+    asked, answered = [], [True]
+
+    def search(name, **kw):
+        asked.append(kw)
+        if "report" in kw:
+            kw["report"]["answered"] = answered[0]
+        return [filed(AUDITOR, "2026-03-02")] if answered[0] else []
+    screener = bare_screener(http=SimpleNamespace(get=lambda url, **kw: {"status": 404}),
+                             edgar=SimpleNamespace(recent_filings=lambda cik, limit: [],
+                                                   full_text_search=search,
+                                                   ownership_filings=lambda cik: []),
+                             iapd=SimpleNamespace(find_adviser=lambda *a, **k: []))
+    screener.store = store
+    docs = screener._gather(Entity(name="ACME DYNAMICS INC", uei="UEI1", cik="320193"),
+                            ScreenOptions(agency="x", skip_web=True, fetch_filing_bodies=False),
+                            lambda m: None, {})
+    [ours] = [kw for kw in asked if kw.get("queries") == [fin.GOING_CONCERN_QUERY]]
+    assert ours["cik"] == "320193" and ours["forms"] == fin.GOING_CONCERN_FORMS
+    assert ours["since"] == fin.going_concern_since()
+    kept = store.financials("UEI1")
+    assert kept["going_concern"]["kind"] == "raised" and kept["going_concern_checked"] is True
+    assert "FIN-GOING-CONCERN-01" in {d.meta.get("indicator") for d in docs}
+
+    # EDGAR did not answer: the card must not say none of its filings doubts it.
+    answered[0] = False
+    screener._gather(Entity(name="ACME DYNAMICS INC", uei="UEI1", cik="320193"),
+                     ScreenOptions(agency="x", skip_web=True, fetch_filing_bodies=False),
+                     lambda m: None, {})
+    kept = store.financials("UEI1")
+    assert kept["going_concern"] is None and kept["going_concern_checked"] is False
+    store.close()
+
+
+def test_the_search_says_whether_edgar_answered():
+    from foci_screen.connectors.sec_edgar import EdgarConnector
+    hit = {"_id": "0001-26-000001:q.htm", "_source": {"ciks": ["0000320193"],
+                                                      "file_date": "2026-05-09",
+                                                      "form": "10-Q"}}
+    for search_status, body_status, answered in ((200, 200, True), (403, 200, False),
+                                                 (200, 404, False)):
+        def get(url, params=None, _s=search_status, _b=body_status, **kw):
+            if params is not None:
+                return {"status": _s, "json": {"hits": {"hits": [hit]}} if _s == 200 else None}
+            return {"status": _b, "text": f"<p>{ONE_SENTENCE}</p>" if _b == 200 else ""}
+        report: dict = {}
+        docs = EdgarConnector(SimpleNamespace(get=get)).full_text_search(
+            "ACME", cik="320193", queries=[fin.GOING_CONCERN_QUERY], report=report)
+        assert report["answered"] is answered, (search_status, body_status)
+        assert bool(docs) is (search_status == body_status == 200)

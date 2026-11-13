@@ -2458,6 +2458,11 @@ function financeBody(d) {
     body = `<p class="muted">No published financial statements or Form D notices: nothing to
       read for this company.</p>`;
   }
+  if (d.going_concern_checked && !d.going_concern) {
+    body += `<p class="muted" style="font-size:12.5px">Its 10-Ks and 10-Qs of the last year and
+      a half were searched for a going-concern doubt — a filing saying the company may not
+      last another year — and none says so.</p>`;
+  }
   const found = d.indicators || [];
   body += found.length
     ? `<h3 style="margin-top:14px">What this suggests</h3>${found.map((i) => `
@@ -2525,13 +2530,86 @@ function peopleTie(p) {
       ${esc(m.dates_of_birth)}, which a Form D does not: confirm it before anything else.`
       : "Not confirmed: a name and a country are not a person."}</span>`);
   }
+  for (const m of p.fara || []) {
+    const tier = faraTier(m);
+    out.push(`<span class="sev ${tier === "statutory" ? "sev-medium" : "sev-low"}">FARA:
+      same name and state</span> as a person who ${esc(m.kind)}
+      (${outLink(m.url, `${m.registrant}, registration ${m.reg}`)}), ${principalsSaid(m)}${
+      m.terminated ? "; the registration has ended" : ""}.
+      <span class="muted">Registering is lawful: it is how a tie to a foreign government,
+      party or company is disclosed. Not confirmed: a name and a state are not a
+      person.</span>`);
+  }
+  for (const m of p.offshore || []) {
+    out.push(`<span class="sev sev-low">Offshore Leaks: same name and country</span> as
+      ${outLink(m.url, m.name)}, an officer of offshore companies or trusts
+      (${esc((m.countries || []).join(", "))}).
+      <span class="muted">Holding an offshore company or trust is lawful, and the
+      database says so. Not confirmed: a name and a country are not a person.</span>`);
+  }
+  for (const m of p.opensanctions || []) {
+    const level = osTier(m, p);
+    out.push(`<span class="sev ${level === "sanction" ? "sev-high"
+      : level === "concern" ? "sev-medium" : "sev-low"}">OpenSanctions: same name and
+      country</span> as ${outLink(m.url, m.caption)}, listed as
+      ${esc((m.said || []).join("; ") || "in its database")}.
+      <span class="muted">Not confirmed: a name and a country are not a person.</span>`);
+  }
   for (const m of p.same_name_only || []) {
-    out.push(`<span class="muted">The same name as ${esc(m.entry)}, on the ${esc(m.list)},
-      but the list gives ${m.countries.length ? esc(m.countries.join(", ")) : "no country"}:
-      most likely another person.</span>`);
+    out.push(`<span class="muted">${sameNameOnly(m)}: most likely another person.</span>`);
   }
   return out.length ? out.map((x) => `<div>${x}</div>`).join("")
                     : '<span class="muted">Nothing found</span>';
+}
+
+function outLink(url, text) {
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>`
+             : esc(text);
+}
+
+// As people.documents rates them: the highest tier among the registration's
+// foreign principals still active; none once it has ended.
+function faraTier(m) {
+  if (m.terminated) return "";
+  const active = (m.principals || []).filter((x) => !x.terminated);
+  const tiers = (active.length ? active : m.principals || []).map((x) => x.tier);
+  return tiers.includes("statutory") ? "statutory" : tiers.includes("lower") ? "lower" : "";
+}
+
+function principalsSaid(m) {
+  const active = (m.principals || []).filter((x) => !x.terminated);
+  const shown = active.length ? active : m.principals || [];
+  if (!shown.length) return "with no foreign principal on file";
+  const named = shown.slice(0, 4).map((x) => esc(x.name)
+    + (x.country ? ` (${esc(x.country.charAt(0) + x.country.slice(1).toLowerCase())})` : ""));
+  return `for ${named.join("; ")}${shown.length > 4 ? ` and ${shown.length - 4} more` : ""}`;
+}
+
+// people_sources.opensanctions_tier, for the card.
+function osTier(m, p) {
+  const topics = m.topics || [];
+  if (topics.includes("sanction") || topics.includes("sanction.linked")) return "sanction";
+  if ((topics.includes("role.pep") || topics.includes("role.rca")) && p.tier) return "concern";
+  return "";
+}
+
+function sameNameOnly(m) {
+  const where = (c) => (c && c.length ? esc(c.join(", ")) : "no country");
+  if (m.source === "FARA") {
+    return `The same name as a person who ${esc(m.kind)} under FARA (${outLink(m.url,
+      m.registrant)}), but in ${m.state ? esc(m.state) : "no state given"}`;
+  }
+  if (m.source === "Offshore Leaks") {
+    return `The same name as ${outLink(m.url, m.name)}, an officer in ICIJ's Offshore Leaks
+      Database, which gives ${where(m.countries)}`;
+  }
+  if (m.source === "OpenSanctions") {
+    return `The same name as ${outLink(m.url, m.caption)}, on OpenSanctions
+      (${esc((m.said || []).join("; ") || "in its database")}), which gives
+      ${where(m.countries)}`;
+  }
+  return `The same name as ${esc(m.entry)}, on the ${esc(m.list)}, but the list gives
+    ${where(m.countries)}`;
 }
 
 function peopleBody(d) {
@@ -2555,11 +2633,21 @@ function peopleBody(d) {
     promoters the company's Form D names, each with the address it gives. An address is where
     a filing says a person can be reached, not their citizenship; nothing here is read from a
     name, a birthplace or nationality. Names are checked against the individuals on the U.S.
-    sanctions and export lists, and count only with the same country too${checked
+    sanctions and export lists, OpenSanctions' sanctions and politically exposed persons,
+    the Justice Department's register of foreign agents (FARA) and ICIJ's Offshore Leaks
+    Database, and count only when a second detail agrees — the country, or for FARA the
+    state${checked
       ? `; last checked ${esc(day(checked))}` : "; not yet checked — they are at the next screen"}.
     For now none of this goes into a notice or an email.</p>
     <table><thead><tr><th>Name</th><th>Role</th><th>Address</th><th>Found</th>
-      <th>Source</th></tr></thead><tbody>${rows}</tbody></table>`;
+      <th>Source</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="muted" style="font-size:12px;margin-top:8px">Offshore Leaks matches are from
+    the <a href="https://offshoreleaks.icij.org" target="_blank" rel="noopener">ICIJ Offshore
+    Leaks Database</a> (ODbL; contents CC BY-SA). There are legitimate uses for offshore
+    companies and trusts, and appearing there does not suggest anyone has broken the law.
+    Sanctions and politically exposed persons data from
+    <a href="https://www.opensanctions.org" target="_blank" rel="noopener">OpenSanctions</a>
+    (CC BY-NC 4.0, non-commercial use).</p>`;
 }
 
 async function loadFormD(key, name, refresh = false) {

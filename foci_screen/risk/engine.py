@@ -1106,6 +1106,27 @@ PERSON_TIES = {
     ("place", "statutory"): ("PERSON-PLACE-01", "medium", 10.0),
     ("place", "lower"): ("PERSON-PLACE-02", "low", 4.0),
     ("listed", ""): ("PERSON-LIST-01", "high", 20.0),
+    # people_sources.py: FARA by its principals' countries; Offshore Leaks;
+    # OpenSanctions by why it lists them.
+    ("fara", "statutory"): ("PERSON-FARA-01", "medium", 10.0),
+    ("fara", "lower"): ("PERSON-FARA-01", "low", 4.0),
+    ("fara", ""): ("PERSON-FARA-01", "low", 4.0),
+    ("offshore", ""): ("PERSON-OFFSHORE-01", "low", 4.0),
+    ("opensanctions", "sanction"): ("PERSON-OPENSANCTIONS-01", "high", 20.0),
+    ("opensanctions", "concern"): ("PERSON-OPENSANCTIONS-01", "medium", 10.0),
+    ("opensanctions", ""): ("PERSON-OPENSANCTIONS-01", "low", 4.0),
+}
+_PERSON_WHY = {
+    "fara": ("Registering under FARA is lawful, and the point of the law: it is a disclosed "
+             "tie to a foreign principal. A director or officer who acts for one is a "
+             "foreign interest in the company's management (32 CFR 117.11)."),
+    "offshore": ("Owning or running an offshore company or trust is lawful, and ICIJ's "
+                 "database says so. It is listed because offshore structures "
+                 "are how ownership is kept out of view."),
+    "opensanctions": ("OpenSanctions gathers sanctions lists and records of politically "
+                      "exposed people worldwide; a politically exposed person of a country of "
+                      "concern, or their relative or associate, in a company's management is "
+                      "a channel of foreign influence."),
 }
 _ADDRESS_IS = ("An address is where the filing says the person can be reached — not their "
                "citizenship, and not where their loyalties lie.")
@@ -1122,7 +1143,7 @@ def rule_person_tie(doc: Document, ctx: RuleContext) -> list[Signal]:
     meta = doc.meta or {}
     tie = meta.get("tie")
     role = meta.get("role") or "related person"
-    level = (meta.get("tier") or "") if tie == "place" else ""
+    level = (meta.get("tier") or "") if tie in ("place", "fara", "opensanctions") else ""
     found = PERSON_TIES.get((tie, level))
     if found is None:
         return []
@@ -1138,6 +1159,13 @@ def rule_person_tie(doc: Document, ctx: RuleContext) -> list[Signal]:
         summary = _sentence(doc.text, f"{country[:1].upper() + country[1:]} is "
                                       f"{TIER_SAID.get(level, '')}.")
         rationale = _sentence(_ADDRESS_IS, _FOCI_ASKS)
+    elif tie in _PERSON_WHY:
+        title = (doc.title.split(": ", 1)[-1] if ": " in doc.title else doc.title)
+        title = title[:1].upper() + title[1:]
+        summary = doc.text
+        rationale = _sentence(
+            "Not confirmed: a name and a place are not a person; the record says who.",
+            _PERSON_WHY[tie], "Who it is, and the record, are shown to signed-in accounts.")
     else:
         listed = meta.get("list") or "a U.S. sanctions or export list"
         title = (f"{_article(role).capitalize()} {role} named on the company's Form D has the "
@@ -1180,10 +1208,13 @@ def rule_financial_outlook(doc: Document, ctx: RuleContext) -> list[Signal]:
     level = meta.get("level") if meta.get("level") in FINANCE_SCORES else "low"
     score = round(FINANCE_SCORES[level] * (NEW_EVIDENCE_MULTIPLIER if ctx.is_new else 1.0), 2)
     whose = meta.get("company") or ""
+    # financials.documents says where each was read from: the statements, the
+    # Form D notices, or (a going-concern doubt) the filing it quotes.
+    origin = meta["origin"] if "origin" in meta else (
+        f"From the financial statements of {whose}." if whose else "")
     return [Signal(rule_id=meta["indicator"], category="FINANCE",
                    severity=level, score=score, title=doc.title,
-                   summary=_sentence(doc.text, (f"From the financial statements of {whose}."
-                                                if whose else "")),
+                   summary=_sentence(doc.text, origin),
                    rationale=_WHY_MONEY, evidence=doc.text[:900], source=FINANCE_SOURCE,
                    source_url=doc.url, is_new=ctx.is_new)]
 

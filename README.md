@@ -1480,17 +1480,34 @@ columns are added explicitly.
   (`PERSON-PLACE-01`, medium) or in Belarus, Syria, the UAE, the British Virgin Islands, the
   Cayman Islands or the Seychelles (`PERSON-PLACE-02`, low), and against the individuals on the
   U.S. lists: the same name *and* country (`PERSON-LIST-01`, high, still unconfirmed). A name
-  alone is never a flag, and nothing is read from a name, birthplace or nationality. The flags
-  name no one; who they are about is shown to signed-in accounts only, and for now they raise
-  no notice and go in no email (`people.py`).
+  alone is never a flag, and nothing is read from a name, birthplace or nationality. Each
+  person on the newest Form D is also checked, the same way — the same name *and* a second
+  detail that agrees — against three further records (`people_sources.py`): the Justice
+  Department's register of foreign agents under FARA, same name and state (`PERSON-FARA-01`,
+  medium when a principal still active is in a foreign adversary, else low); ICIJ's Offshore
+  Leaks Database, same name and country, outside the United States (`PERSON-OFFSHORE-01`,
+  low); and OpenSanctions, its own match and the same country (`PERSON-OPENSANCTIONS-01`:
+  high if sanctioned, medium for a politically exposed person or their relative or associate
+  with an address in either tier of countries, else low). Registering under FARA and holding an
+  offshore company are lawful, and the flags say so. FARA's files are read once a day and
+  ICIJ's API needs no key; OpenSanctions needs `OPENSANCTIONS_API_KEY`, free for
+  non-commercial use, and without it that one check is left out and the screen says so. A
+  source that does not answer is named in the screen's coverage, and what it found the last
+  time is kept. The flags name no one; who they are about is shown to signed-in accounts only,
+  and for now they raise no notice and go in no email (`people.py`).
 - **A company's finances are read for one question: how likely it is to need money soon.**
   New money is how foreign ownership or influence, and liens on patents, usually arrive. For a
   company that files with the SEC, from its structured statements: cash runway, current ratio,
   debt to EBITDA, interest cover, debt service coverage, debt due within a year against cash,
   commitments off the balance sheet, and convertible debt (`FIN-*` flags). For a private
   company, from its Form D record: whether its latest raise was a loan or note, and whether it
-  is past its own pace for raising. Forecasts, not findings: LOW or MEDIUM, never taking a
-  company past MEDIUM on their own, and for now on the site only (`financials.py`).
+  is past its own pace for raising. And a going-concern doubt: EDGAR's full-text search of the
+  company's own 10-Ks and 10-Qs of the last year and a half, each hit then read, for the
+  sentence in which its auditor or management doubts it can keep going another year
+  (`FIN-GOING-CONCERN-01`, medium; low when the filing says the doubt has been alleviated). A
+  risk factor's "could raise substantial doubt" is not a doubt raised. Forecasts, not findings:
+  LOW or MEDIUM, never taking a company past MEDIUM on their own, and for now on the site only
+  (`financials.py`).
 - **CIK resolution is conservative** (≥0.86 similarity with a matching first token). It will
   miss subsidiaries that file under an unrelated name before it will attribute the wrong
   company's filings.

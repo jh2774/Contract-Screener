@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from . import financials as financials_mod
 from . import people as people_mod
+from . import people_sources as people_sources_mod
 from . import policy as screening
 from . import scopes as scopes_mod
 from .connectors.alerts import AlertConnector
@@ -32,6 +33,10 @@ from .store import Store
 
 log = logging.getLogger("foci.pipeline")
 
+# What a person's saved matches carry, for signed-in accounts (people.py,
+# people_sources.py).
+PERSON_MATCH_KEYS = ("listed", "fara", "offshore", "opensanctions", "same_name_only")
+
 # Hosts as a reader knows them, for the notes on sources that did not answer.
 SOURCE_NAMES = {
     "www.sec.gov": "SEC EDGAR", "data.sec.gov": "SEC EDGAR", "efts.sec.gov": "SEC EDGAR",
@@ -43,6 +48,9 @@ SOURCE_NAMES = {
     "www.treasury.gov": "Treasury (sanctions lists)",
     "sanctionslistservice.ofac.treas.gov": "Treasury (sanctions lists)",
     "api.uspto.gov": "USPTO", "assignment-api.uspto.gov": "USPTO",
+    "efile.fara.gov": "FARA (Justice Department)",
+    "offshoreleaks.icij.org": "ICIJ Offshore Leaks",
+    "api.opensanctions.org": "OpenSanctions",
 }
 
 
@@ -99,6 +107,10 @@ class Screener:
         # Treasury, Commerce and State's sanctions and export lists, in one.
         self.lists = ScreeningLists(http)
         self.exclusions = SAMExclusionsConnector(http, getattr(config, "cache_dir", ".cache"))
+        # FARA, ICIJ's Offshore Leaks and OpenSanctions, for the company's people.
+        self.people_sources = people_sources_mod.Sources(
+            http, getattr(config, "cache_dir", ".cache"),
+            getattr(config, "opensanctions_key", ""))
         self.uspto = USPTOConnector(http, config.uspto_api_key)
         self.patent_dataset = PatentAssignmentDataset(
             getattr(config, "patent_assignments_index", ""))
@@ -775,22 +787,38 @@ class Screener:
             progress("  the company's people (its Form D)...")
             cik = next(iter(ciks))
 
+            sources = getattr(self, "people_sources", None)
+
             def company_people():
                 found = people_mod.ties(snapshot, lists)
+                # FARA, Offshore Leaks and OpenSanctions (people_sources.py).
+                if sources is not None:
+                    sources.apply(found)
                 # Kept for signed-in accounts, who see who matched and which
-                # entry; only when the lists were read, so an outage does not
-                # wipe what the last screen found.
-                if people_mod.index_for(lists) is not None:
-                    store.save_person_matches(entity.key(), {
-                        p["person_id"]: {"name": p["name"], "listed": p["listed"],
-                                         "same_name_only": p["same_name_only"]}
-                        for p in found if p["listed"] or p["same_name_only"]})
+                # entry. A source that could not be read keeps what the last
+                # screen found from it: an outage is not "no match".
+                unread = set(sources.unread()) if sources is not None else set()
+                if people_mod.index_for(lists) is None:
+                    unread.add("listed")
+                matches = {p["person_id"]: {key: p.get(key) or [] for key in PERSON_MATCH_KEYS}
+                           | {"name": p["name"]}
+                           for p in found if any(p.get(key) for key in PERSON_MATCH_KEYS)}
+                if unread:
+                    matches = people_sources_mod.carry_over(
+                        matches, store.person_matches(entity.key()), unread)
+                store.save_person_matches(entity.key(), matches)
                 return people_mod.documents(snapshot, cik, found=found)
-            docs.extend(step("The company's people (Form D)", company_people))
+            label = "The company's people (Form D)"
+            docs.extend(step(label, company_people))
+            notes = []
             if people_mod.index_for(lists) is None:
-                checked["The company's people (Form D)"] = (
-                    "addresses checked; names not checked against the lists' individuals, "
-                    "as trade.gov's combined list could not be downloaded")
+                notes.append("names not checked against the U.S. lists' individuals, as "
+                             "trade.gov's combined list could not be downloaded")
+            notes += sources.coverage() if sources is not None else []
+            if notes and checked.get(label, "checked") == "checked":
+                checked[label] = (("not fully checked: " if sources is not None
+                                   and sources.failed() else "checked, except: ")
+                                  + "; ".join(notes))
         else:
             checked["The company's people (Form D)"] = (
                 "not checked: no Form D on record" if ciks else
@@ -806,7 +834,20 @@ class Screener:
 
             def finances():
                 facts = financials_mod.fetch(http, facts_cik) if facts_cik and http else None
-                result = financials_mod.outlook(facts, snapshot, facts_cik)
+                # A going-concern doubt in its own 10-Ks and 10-Qs of the last
+                # year and a half: the full-text search, each hit then read.
+                filings, report = [], {"answered": False}
+                edgar = getattr(self, "edgar", None)
+                if entity.cik and hasattr(edgar, "full_text_search"):
+                    filings = edgar.full_text_search(
+                        entity.name, cik=entity.cik,
+                        queries=[financials_mod.GOING_CONCERN_QUERY],
+                        forms=financials_mod.GOING_CONCERN_FORMS, limit=2,
+                        since=financials_mod.going_concern_since(), report=report)
+                result = financials_mod.outlook(facts, snapshot, facts_cik, filings=filings)
+                # Only when EDGAR answered: the card then says none of its
+                # filings doubts it; a search that failed says nothing.
+                result["going_concern_checked"] = bool(report.get("answered"))
                 if hasattr(store, "save_financials"):
                     store.save_financials(entity.key(), result)
                 return financials_mod.documents(result, entity.key())

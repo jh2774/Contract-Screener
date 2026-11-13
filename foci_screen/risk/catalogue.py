@@ -145,10 +145,23 @@ RULES: dict[str, Rule] = {
                          "cash (a forecast, on the site only)", ("responsibility",)),
     "FIN-CONVERT-01": Rule("the company has convertible debt, whose lenders can become owners "
                            "(a forecast, on the site only)", ("foci",)),
+    "FIN-GOING-CONCERN-01": Rule("the company's own 10-K or 10-Q says there is substantial "
+                                 "doubt it can continue as a going concern (a forecast, on "
+                                 "the site only)", ("bankruptcy", "responsibility")),
     "FIN-RAISE-01": Rule("a private company's latest Form D raises money by loans or notes (a "
                          "forecast, on the site only)", ("foci",)),
     "FIN-RAISE-02": Rule("a private company is past its usual pace for raising money (a "
                          "forecast, on the site only)", ("foci",)),
+    "PERSON-FARA-01": Rule("a director, officer or promoter on the company's Form D has the "
+                           "same name and state as a person registered under the Foreign "
+                           "Agents Registration Act (on the site only, for now)", ("foci",)),
+    "PERSON-OFFSHORE-01": Rule("a director, officer or promoter on the company's Form D has "
+                               "the same name and country as an officer in ICIJ's Offshore "
+                               "Leaks Database (on the site only, for now)", ("foci",)),
+    "PERSON-OPENSANCTIONS-01": Rule("a director, officer or promoter on the company's Form D "
+                                    "has the same name and country as a person OpenSanctions "
+                                    "lists (on the site only, for now)",
+                                    ("foci", "sanctions")),
     "PERSON-LIST-01": Rule("a director, officer or promoter on the company's Form D has the "
                            "same name and country as an individual on a U.S. sanctions or "
                            "export list (on the site only, for now)", ("sanctions",)),
