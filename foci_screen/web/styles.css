@@ -240,6 +240,15 @@ details.everything {
 details.everything > summary { cursor: pointer; font-weight: 600; }
 details.everything[open] > summary { margin-bottom: 4px; }
 
+/* Folded until asked for: the company's finances, a forecast, and the
+ * finance flags under a contractor's other signals. */
+details.fold > summary { cursor: pointer; }
+details.fold > summary h2 { display: inline; margin: 0; }
+details.fold > summary .fold-gist { font-size: 12.5px; margin-left: 6px; }
+details.fold[open] > summary { margin-bottom: 12px; }
+details.signal-fold { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+details.signal-fold > summary { font-weight: 600; font-size: 13px; }
+
 @media (max-width: 720px) {
   .suggest { right: 0; }
 }

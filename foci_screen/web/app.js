@@ -1024,6 +1024,24 @@ function signalList(signals, opts = {}) {
     .join("");
 }
 
+/* A contractor's signals with the finance ones (financials.py) folded away at
+ * the end: forecasts about a need for money, not findings, so they wait under
+ * a closed drop-down instead of sitting among the rest. */
+function signalsFinanceFolded(signals, opts = {}) {
+  const all = signals || [];
+  const money = all.filter((s) => s.category === "FINANCE");
+  const rest = all.filter((s) => s.category !== "FINANCE");
+  if (!money.length) return signalList(rest, opts);
+  const top = SEVERITIES.find((sev) => money.some((s) => s.severity === sev)) || "low";
+  return (rest.length ? signalList(rest, opts) : `<div class="empty">No other signals.</div>`)
+    + `<details class="fold signal-fold"><summary>Forecasts from its finances
+        <span class="muted">· ${num(money.length)} · at most ${esc(top)}</span></summary>
+        <div class="muted" style="font-size:12px;margin:8px 0">What its finances suggest
+          about a need for money soon: a forecast, not a finding. The figures are under
+          “${FINANCE_TITLE}” on the contractor's page.</div>
+        ${signalList(money, opts)}</details>`;
+}
+
 /* Wires the verdict buttons inside `root` for one entity. */
 function wireVerdicts(root, entityKey, runId) {
   root.querySelectorAll(".verdict").forEach((box) => {
@@ -1808,15 +1826,13 @@ async function viewEntity(key, params) {
 
     ${peoplePlaceholder()}
 
-    ${financePlaceholder()}
-
     ${vehiclesPlaceholder()}
 
     ${f ? `<div class="card"><h2>Signals</h2>
       <div class="muted" style="font-size:12px;margin-bottom:10px">
         Marking these is what makes rule weights measurable rather than assumed —
         see <a href="#/rules">rule precision</a>.</div>
-      ${signalList(f.signals, { entityKey: key, dispositions: d.dispositions })}</div>` : ""}
+      ${signalsFinanceFolded(f.signals, { entityKey: key, dispositions: d.dispositions })}</div>` : ""}
 
     ${f && f.coverage && Object.keys(f.coverage).length
       ? coverageCard(f.coverage, (f.entity || {}).sec_note) : ""}
@@ -1827,6 +1843,8 @@ async function viewEntity(key, params) {
         Higher is worse. Each point is one screen.</div>
       ${sparkline(history)}
     </div>` : ""}
+
+    ${financePlaceholder()}
 
     <div class="card">
       <h2>Source documents</h2>
@@ -1907,9 +1925,9 @@ async function viewUnscreened(key, identity) {
 
     ${peoplePlaceholder()}
 
-    ${financePlaceholder()}
-
     ${vehiclesPlaceholder()}
+
+    ${financePlaceholder()}
 
     ${inPortfolio ? "" : addToPortfolioButton([key], "Watch this company on your dashboard.")}`;
 
@@ -2356,22 +2374,38 @@ function formdPlaceholder() {
  * only. */
 const FINANCE_TITLE = "The company's finances";
 
+/* Folded away, lower on the page: a forecast weighs less than what the
+ * filings say (asked for, November 2026). The line beside the title says
+ * whether opening it is worth it. */
 function financePlaceholder() {
-  return `<div class="card" id="finance-card"><h2>${FINANCE_TITLE}</h2>
-    <p class="muted">Checking…</p></div>`;
+  return `<details class="card fold" id="finance-card">
+    <summary><h2>${FINANCE_TITLE}</h2> <span class="muted fold-gist">checking…</span></summary>
+    <div class="fold-body"></div></details>`;
+}
+
+function financeGist(d) {
+  if (!d.read) return "not read yet";
+  const found = d.indicators || [];
+  if (!found.length) return "nothing suggests it needs money soon";
+  const top = SEVERITIES.find((sev) => found.some((i) => i.level === sev)) || "low";
+  return `${num(found.length)} sign${found.length === 1 ? "" : "s"} it may need money
+    soon · at most ${top}`;
 }
 
 async function loadFinancials(key) {
   const card = document.getElementById("finance-card");
   if (!card) return;
+  const gist = card.querySelector(".fold-gist"), body = card.querySelector(".fold-body");
   let d;
   try {
     d = await api(`/v1/entities/${encodeURIComponent(key)}/financials`);
   } catch (e) {
-    card.innerHTML = `<h2>${FINANCE_TITLE}</h2><p class="muted">${esc(e.message || String(e))}</p>`;
+    gist.textContent = "could not be loaded";
+    body.innerHTML = `<p class="muted">${esc(e.message || String(e))}</p>`;
     return;
   }
-  card.innerHTML = `<h2>${FINANCE_TITLE}</h2>${financeBody(d)}`;
+  gist.textContent = financeGist(d).replace(/\s+/g, " ");
+  body.innerHTML = financeBody(d);
 }
 
 function times(v) {
@@ -3326,7 +3360,7 @@ async function viewContract(key) {
 
     ${d.entity_finding ? `<div class="card">
       <h2>Contractor signals</h2>
-      ${signalList(d.entity_finding.signals)}
+      ${signalsFinanceFolded(d.entity_finding.signals)}
     </div>` : ""}
 
     ${c.source_url ? `<div class="card"><a href="${esc(c.source_url)}" target="_blank"
