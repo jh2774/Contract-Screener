@@ -429,7 +429,8 @@ def test_history_is_never_an_alert(store):
     assert item["headline"] == ("An investment fund named after Northwind filed with the "
                                 "SEC: Northwind Opportunity Fund L.P.")
     assert item["detail"].startswith("It reports raising $8.0 million from 1 investor (Form D")
-    assert "Run by: Dana Reyes (Managing Member)." in item["detail"]
+    assert "Run by: a Managing Member." in item["detail"], "a person by role, in an email"
+    assert "Reyes" not in str(item)
     assert "name only" in item["explainer"] and item["where"].startswith("Form D, Item 13")
     assert dict(item["links"])["The contractor in Contract Screener"] == \
         "https://site.example/#/entity/UEI777"
@@ -452,7 +453,8 @@ def test_an_update_and_a_fund_abroad_are_worded_and_ranked_apart(store):
     assert "no money raised yet" in items["1"]["detail"] and items["1"]["importance"] == 5
     assert "updated its filing with the SEC: Northwind Fund 2 LLC." in items["2"]["headline"]
     assert items["2"]["importance"] == 4
-    assert "Wei Chen (director, address in Singapore, SINGAPORE)" in items["3"]["detail"]
+    assert "Run by: a director, address in Singapore, SINGAPORE." in items["3"]["detail"]
+    assert "Wei Chen" not in items["3"]["detail"], "an email names no one"
     assert items["3"]["importance"] == 6
     assert "could not be read here; the link opens it" in items["4"]["detail"]
 

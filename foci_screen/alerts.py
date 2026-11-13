@@ -214,6 +214,9 @@ def _flag(headline: str) -> str:
 
 
 def formd_item(change: dict, base_url: str = "", entity_key: str = "") -> dict:
+    # An email names no one the filing names: roles and places, not people.
+    from .people import names_dropped
+    change = names_dropped(change)
     links = []
     if change["links"].get("filing"):
         links.append(("The Form D filing on EDGAR", change["links"]["filing"]))

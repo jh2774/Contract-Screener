@@ -320,6 +320,48 @@ def without_names(snapshot: dict, changes: list[dict]) -> tuple[dict, list[dict]
     return {**(snapshot or {}), "filings": filings, "names_hidden": True}, told
 
 
+_NAMED_ON_FILING = " Named on the filing: "
+_FIRST_TIME = " on its Form D for the first time"
+
+
+def names_dropped(change: dict) -> dict:
+    """A Form D change as an alert email tells it: without the names of the
+    people it is about (the site's owner asked for this, November 2026). Their
+    role and where they can be reached stay, as the site's own flags say them;
+    who they are is on the filing, and on the site for signed-in accounts."""
+    c = dict(change)
+    company = c.get("company") or "The company"
+    head, detail = c.get("headline") or "", c.get("detail") or ""
+    if c.get("kind") == "new_person":
+        prefix = f"{c.get('company') or ''} names "
+        if head.startswith(prefix) and _FIRST_TIME in head:
+            who = head[len(prefix):head.index(_FIRST_TIME)]
+            if re.fullmatch(r"\d[\d,]* people", who):
+                detail = roles_only(detail)       # several: the detail lists them
+            else:
+                head = prefix + "someone new" + head[head.index(_FIRST_TIME):]
+        else:
+            # Not in a shape known here: say nothing of who rather than risk it.
+            head, detail = (f"{company} names someone new on its Form D.",
+                            "Who, and in what role, is on the filing.")
+    if _NAMED_ON_FILING in detail:
+        before, listed = detail.split(_NAMED_ON_FILING, 1)
+        detail = before + " Named on the filing, by role: " + roles_only(listed)
+    c["headline"], c["detail"] = head, detail
+    return c
+
+
+def roles_only(listed: str) -> str:
+    """"Jane Roe (chief executive officer); Wei Zhang (director, address in
+    Shenzhen, CHINA)." as "chief executive officer; director, address in
+    Shenzhen, CHINA." — formd._person's "Name (role, place)", without the name."""
+    parts = []
+    for entry in listed.strip().rstrip(".").split("; "):
+        m = re.fullmatch(r".*? \((.+)\)", entry.strip())
+        parts.append(m.group(1) if m else "someone")
+    return "; ".join(parts) + "."
+
+
 def _form_d_url(cik: str, accession: str) -> str:
     from .connectors.formd import READABLE_URL
     if not accession:

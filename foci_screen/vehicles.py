@@ -347,12 +347,21 @@ def refresh_for_alerts(store, vc: VehicleConnector, watches: list[dict]) -> dict
     return {**result, "watched": len(watches), "read": READ_PER_RUN - budget}
 
 
+def _a(phrase: str) -> str:
+    return ("an " if phrase[:1].lower() in "aeiou" else "a ") + phrase
+
+
 def _people(facts: dict, limit: int = 4) -> str:
     out = []
     for p in (facts.get("people") or [])[:limit]:
-        role = p.get("role") or "named on the filing"
+        role = p.get("role") or ""
         where = f", address in {p['place']}" if p.get("outside_us") and p.get("place") else ""
-        out.append(f"{p['name']} ({role}{where})")
+        # Only in alert emails: a firm by its name, a person by their role —
+        # emails name no one a Form D names (people.names_dropped).
+        if fund_managers._is_company(p.get("name") or ""):
+            out.append(f"{p['name']} ({role or 'named on the filing'}{where})")
+        else:
+            out.append(f"{'a person named on the filing' if not role else _a(role)}{where}")
     more = len(facts.get("people") or []) - limit
     return "; ".join(out) + (f"; and {more} more" if more > 0 else "")
 

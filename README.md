@@ -968,7 +968,9 @@ The tool then reports, for each new notice:
 * a **new fundraising**, with the amount raised, investor count, target and first-sale date
 * an **update** to an earlier notice, with the money raised before and after
 * **people named for the first time**. Anyone with an address outside the U.S. is reported on
-  their own and ranked first.
+  their own and ranked first. Alert emails give their role and where they can be reached, not
+  their name (`people.names_dropped`); a fund's "run by" names firms but not people. Who
+  they are is on the filing, and on the site for signed-in accounts.
 * the offering being **tied to a merger or acquisition**, or the company's **address or state
   of incorporation** changing
 

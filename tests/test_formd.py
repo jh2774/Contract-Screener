@@ -585,3 +585,52 @@ def test_fundraising_routes_need_a_key(client):
     c, _ = client
     assert c.get("/v1/edgar/companies?q=northwind").status_code == 401
     assert c.get("/v1/entities/UEI777/formd").status_code == 401
+
+
+# ------------------------------------------------- emails name no one
+
+def email_item(change):
+    return alerts.formd_item(change.to_dict(), "https://site.example", "UEI1")
+
+
+def test_an_email_tells_of_someone_new_without_their_name():
+    first = filing("a", "2026-03-10", people=(CEO,))
+    one_abroad = filing("b", "2026-09-01", people=(CEO, FOREIGN_DIRECTOR))
+    [abroad] = [c for c in compare(issuer(first), issuer(first, one_abroad))
+                if c.kind == "new_person"]
+    item = email_item(abroad)
+    assert "Hale" not in str(item) and "Lin" not in item["headline"]
+    assert item["headline"].endswith("names someone new on its Form D for the first time — "
+                                     "with an address in London, UNITED KINGDOM.")
+    assert item["detail"] == "Listed as director.", "the role stays, as the flags say it"
+
+    one_here = filing("b", "2026-09-01", people=(CEO, DIRECTOR))
+    [here] = [c for c in compare(issuer(first), issuer(first, one_here))
+              if c.kind == "new_person"]
+    assert "Okafor" not in str(email_item(here))
+
+    extra = ("Ruth", "Ames", ("Executive Officer",), "Chief Financial Officer",
+             "TX", "TEXAS", "Austin")
+    several = filing("b", "2026-09-01", people=(CEO, DIRECTOR, extra))
+    [many] = [c for c in compare(issuer(first), issuer(first, several))
+              if c.kind == "new_person"]
+    item = email_item(many)
+    assert "names 2 people on its Form D for the first time" in item["headline"]
+    assert item["detail"] == "director; Chief Financial Officer."
+
+
+def test_a_first_filing_lists_its_people_by_role_in_an_email():
+    new = filing("a", "2026-03-10", people=(CEO, FOREIGN_DIRECTOR))
+    [raised] = compare(issuer(), issuer(new))
+    assert "Dana Reyes" in raised.detail, "the site's record still names them"
+    item = email_item(raised)
+    assert "Reyes" not in str(item) and "Hale" not in str(item)
+    assert item["detail"].endswith("Named on the filing, by role: Chief Executive Officer; "
+                                   "director, address in London, UNITED KINGDOM.")
+
+
+def test_a_change_in_a_shape_not_known_names_no_one_rather_than_guess():
+    from foci_screen.people import names_dropped
+    c = names_dropped({"kind": "new_person", "company": "ACME",
+                       "headline": "Wei Zhang joins ACME's board.", "detail": "Wei Zhang."})
+    assert "Zhang" not in str(c) and c["headline"] == "ACME names someone new on its Form D."
