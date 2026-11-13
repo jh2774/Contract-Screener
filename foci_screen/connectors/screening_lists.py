@@ -28,6 +28,10 @@ most of the string. Three kinds of match, strongest first:
            differently — a transliteration ("ROSOBORONEKSPORT"); or one name's
            distinctive words are all of the other's plus one more, every
            shared word at least five letters long.
+  single   one distinctive word in common, the contractor's name saying more
+           besides ("4 STAR TECHNOLOGIES" and "JSC STAR"). Raised only with
+           something beyond the name: the contractor itself abroad, or the
+           listed company at an address in the United States (`strength`).
 
 A match is always a name match, which the rule says: an entry is adjudicated
 on identifiers (address, registration numbers), which this does not attempt.
@@ -183,6 +187,26 @@ def compare(a: Key, b: Key) -> str:
     return ""
 
 
+def strength(screened: Key, listed: Key) -> str:
+    """How a screened name matches a listed one: `compare`, except that a
+    match on one distinctive word, where the screened name says more than the
+    listed name besides, is only "single".
+
+    That is most of the false matches: "4 STAR TECHNOLOGIES" and "Joint Stock
+    Company STAR", "MATRIX DESIGN GROUP" and "MATRIX LLC", "ELEMENT 119" and
+    "JSC Element", "AXIOM TECHNOLOGIES" and "LLC AXIOM", "ADDITIVE SPACE
+    TECHNOLOGIES" and "JSC ADDITIVE TECHNOLOGIES CENTER" — American companies
+    and Russian ones that share an ordinary word (November 2026). Words that
+    say "its U.S. arm" ("Hikvision USA") do not count as saying more: that is
+    what a listed company's American subsidiary is called. A single match is
+    raised only with something beyond the name (risk/engine.py)."""
+    kind = compare(screened, listed)
+    if kind == "core" and len(screened.core) == 1 \
+            and (screened.rest - US_ARM_WORDS) - listed.rest:
+        return "single"
+    return kind
+
+
 # ------------------------------------------------------------------ places
 
 COUNTRY_NAMES = {
@@ -267,7 +291,7 @@ class Index:
         if not k.full:
             return []
         found: dict[int, tuple[str, str]] = {}
-        rank = {"exact": 0, "core": 1, "variant": 2}
+        rank = {"exact": 0, "core": 1, "variant": 2, "single": 3}
 
         def take(i: int, matched: str, kind: str) -> None:
             if i not in found or rank[kind] < rank[found[i][1]]:
@@ -282,7 +306,7 @@ class Index:
                     if (i, matched) in seen or i in found:
                         continue
                     seen.add((i, matched))
-                    kind = compare(k, other)
+                    kind = strength(k, other)
                     if kind:
                         take(i, matched, kind)
         out = [(self.entries[i], matched, kind) for i, (matched, kind) in found.items()]
@@ -413,7 +437,8 @@ class ScreeningLists:
     @staticmethod
     def _document(e: Entry, matched: str, kind: str, name: str, whose: str) -> Document:
         how = {"exact": "the same name", "core": "the same distinctive name",
-               "variant": "a close variant of the name"}[kind]
+               "variant": "a close variant of the name",
+               "single": "one distinctive word of the name"}[kind]
         lines = [
             f"{e.list_name}: {e.name}" + (f" (programs: {e.programs})" if e.programs else ""),
             f"Matched {whose} name '{name}' to '{matched}' — {how}."

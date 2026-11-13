@@ -114,7 +114,9 @@ RULES: dict[str, Rule] = {
                         "or a 5% holder match an entry on a U.S. sanctions or export list",
                         ("sanctions",)),
     "SANCTION-03": Rule("the name of the contractor, its parent or a 5% holder is close "
-                        "to an entry on a U.S. sanctions or export list", ("sanctions",)),
+                        "to an entry on a U.S. sanctions or export list, or shares one "
+                        "distinctive word with it while the contractor is abroad or the "
+                        "listed company is in the U.S.", ("sanctions",)),
     "SANCTION-04": Rule("a name is like that of a listed company abroad, with nothing to "
                         "mark the contractor as its U.S. arm (kept on the record only)",
                         ("sanctions",)),

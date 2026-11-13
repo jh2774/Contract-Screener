@@ -1780,6 +1780,9 @@ async function viewEntity(key, params) {
       <h1>${esc(e.name || key)}</h1>
       <div class="sub">
         ${f ? sevTag(f.severity) + ` score ${esc((f.total_score ?? 0).toFixed ? f.total_score.toFixed(1) : f.total_score)}` : sevTag(null)}
+        ${f && f.current_rules === false
+          ? ' <span class="muted">(made under earlier screening rules: screen it again for '
+            + "today's)</span>" : ""}
         ${e.uei ? ` · UEI <span class="mono">${esc(e.uei)}</span>` : ""}
         ${e.cik ? ` · CIK <span class="mono">${esc(e.cik)}</span>` : ""}
         ${e.cage ? ` · CAGE <span class="mono">${esc(e.cage)}</span>` : ""}
@@ -4910,8 +4913,8 @@ async function viewSystem() {
       </table>
       <p class="muted" style="font-size:12.5px;margin-top:10px">The same, as one line to
       paste beside the other site's:</p>
-      <textarea readonly rows="3" style="width:100%;font-size:12px"
-        onclick="this.select()">${esc(fingerprint)}</textarea>
+      <textarea id="sys-fingerprint" readonly rows="3"
+        style="width:100%;font-size:12px">${esc(fingerprint)}</textarea>
     </div>
 
     <div class="card">
@@ -4926,6 +4929,9 @@ async function viewSystem() {
           `<span class="mono">${esc(s)}</span>`).join(", ") : "none"}</p>
     </div>`;
   document.getElementById("sys-again").onclick = () => viewSystem();
+  // Wired here, not as an onclick attribute: the site's Content-Security-Policy
+  // runs no script written into the page.
+  document.getElementById("sys-fingerprint").onclick = (ev) => ev.target.select();
 }
 
 /* -------------------------------------------------------------- watchlists

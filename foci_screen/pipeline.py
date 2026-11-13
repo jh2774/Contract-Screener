@@ -898,6 +898,16 @@ class Screener:
         finding.coverage = coverage
         progress(f"  -> {finding.severity.upper()} (score {finding.total_score}, "
                  f"{len(finding.signals)} signals)")
+        if finding.severity == "info" and _read_in_full(coverage):
+            # Clean, with every source read: what this contractor was flagged
+            # for before no longer stands. Until this, a clean screen saved
+            # nothing, and the last flag stayed on the site as its latest —
+            # 487 of them in November 2026, made under rules since corrected.
+            # Not when a source failed: a screen that could not read the SEC
+            # finds nothing in the SEC, which is not the same as clean.
+            gone = self.store.supersede_findings(entity.key())
+            if gone:
+                progress(f"  {gone} earlier finding(s) no longer stand.")
 
         order = ["info", "low", "medium", "high", "critical"]
         if order.index(finding.severity) < order.index(opts.min_severity):
@@ -926,6 +936,14 @@ def _plain(name: str) -> str:
     a registrant's title is the awardee's own name."""
     from .connectors.screening_lists import tokens
     return " ".join(tokens(name))
+
+
+def _read_in_full(coverage: dict[str, str]) -> bool:
+    """Whether a screen read every source it meant to: none failed, and none
+    went unanswered (_gather's `coverage`). A source left out on purpose — no
+    SEC record matched, a kind of release not read here — is not a failure."""
+    return not any(v.startswith("not fully checked") or v.startswith("not checked: it failed")
+                   for v in coverage.values())
 
 
 def contract_from_row(row: dict) -> Contract:

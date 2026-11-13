@@ -8,8 +8,9 @@
 # Does nothing until the site's address is set in the repository
 # (Settings → Secrets and variables → Actions):
 #   variable  FOCI_SITE_URL    e.g. https://contractscreener.com
-#   secret    FOCI_ALERTS_KEY  only for a site that needs a key (not FOCI_PUBLIC):
-#                              an API key it accepts, the part after "tenant:"
+#   secret    FOCI_ALERTS_KEY  for a site with CRON_SECRET set, the same value; or
+#                              for one that needs a key (not FOCI_PUBLIC), an API
+#                              key it accepts, the part after "tenant:"
 #
 # Also runnable by hand from the Actions tab ("Run workflow").
 name: Daily alerts

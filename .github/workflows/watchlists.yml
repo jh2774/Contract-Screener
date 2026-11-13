@@ -18,8 +18,9 @@
 # a screen stops and keeps what it finished — until the site says none is left.
 #
 # Uses the same settings as the daily alerts (Settings → Secrets and variables
-# → Actions): the variable FOCI_SITE_URL, and the secret FOCI_ALERTS_KEY only
-# for a site that needs a key. Does nothing until FOCI_SITE_URL is set.
+# → Actions): the variable FOCI_SITE_URL, and the secret FOCI_ALERTS_KEY for a
+# site with CRON_SECRET set (the same value) or one that needs a key. Does
+# nothing until FOCI_SITE_URL is set.
 name: Scheduled screens
 
 on:

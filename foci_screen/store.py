@@ -106,7 +106,16 @@ CREATE TABLE IF NOT EXISTS findings (
     severity    TEXT NOT NULL,
     score       REAL NOT NULL,
     payload     TEXT NOT NULL,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    -- The rules it was made under (scopes.RULES_VERSION); 0 for before they
+    -- were recorded.
+    rules_version INTEGER NOT NULL DEFAULT 0,
+    -- When it stopped standing: the contractor screened clean since, or the
+    -- rules now no longer raise anything in it (risk/rescore.py). Kept for the
+    -- contractor's history; left out of everything that shows what stands.
+    superseded_at TEXT,
+    -- Checked against the rules now, by rescore.RESCORE_VERSION.
+    rescored    INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS notifications (
     id          {pk},
@@ -361,6 +370,18 @@ CREATE TABLE IF NOT EXISTS job_calls (
     asked_at   TEXT NOT NULL,
     status     TEXT,
     worked_at  TEXT
+);
+-- How often visitors without an account have asked for costly work — screens,
+-- and lookups that call outside services — by the hour and the day
+-- (api/limits.py). A visitor is a hash of their address, never the address;
+-- "*" is every such visitor together. Rows two days old are pruned as new
+-- ones are written. Site-wide.
+CREATE TABLE IF NOT EXISTS rate_counts (
+    bucket     TEXT NOT NULL,
+    visitor    TEXT NOT NULL,
+    period     TEXT NOT NULL,
+    n          INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (bucket, visitor, period)
 );
 -- When each contractor was last screened in full, finding or not. A watch on
 -- a whole office screens dozens each run, those never screened first, then the
@@ -629,6 +650,9 @@ COLUMN_ADDITIONS = [
     ("watchlists", "backlog", "INTEGER NOT NULL DEFAULT 0"),
     ("watchlists", "runs_day", "TEXT"),
     ("watchlists", "runs_today", "INTEGER NOT NULL DEFAULT 0"),
+    ("findings", "rules_version", "INTEGER NOT NULL DEFAULT 0"),
+    ("findings", "superseded_at", "TEXT"),
+    ("findings", "rescored", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -1313,11 +1337,70 @@ class Store:
         with self._tx() as c:
             c.execute(
                 "INSERT INTO findings (run_id, tenant_id, entity_key, entity_name,"
-                " severity, score, payload, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                " severity, score, payload, created_at, rules_version)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
                 (finding.run_id, self.tenant_id, finding.entity.key(), finding.entity.name,
                  finding.severity, finding.total_score,
-                 json.dumps(finding.to_dict(), default=str), _now()))
+                 json.dumps(finding.to_dict(), default=str), _now(), RULES_VERSION))
             return c.lastrowid()
+
+    def supersede_findings(self, entity_key: str) -> int:
+        """The contractor screened clean: what it was flagged for before no
+        longer stands. Its findings stay in its history."""
+        with self._tx() as c:
+            c.execute("UPDATE findings SET superseded_at=? WHERE tenant_id=? AND"
+                      " entity_key=? AND superseded_at IS NULL",
+                      (_now(), self.tenant_id, entity_key))
+            return c.rowcount()
+
+    # ------------------------------------------- findings under earlier rules
+    # For the scheduler, across every tenant: risk/rescore.py decides.
+    def findings_to_rescore(self, version: int, limit: int = 200) -> list[dict]:
+        """Standing findings made under earlier rules, not yet checked by
+        `version` of the re-check."""
+        return self._query(
+            "SELECT id, tenant_id, entity_key, severity, payload FROM findings"
+            " WHERE superseded_at IS NULL AND rules_version < ? AND rescored < ?"
+            " ORDER BY id LIMIT ?", (RULES_VERSION, version, limit))
+
+    def mark_rescored(self, finding_id: int, version: int) -> None:
+        """Checked, and nothing in it changes."""
+        with self._tx() as c:
+            c.execute("UPDATE findings SET rescored=? WHERE id=?", (version, finding_id))
+
+    def record_rescore(self, finding_id: int, version: int, payload: dict | None) -> None:
+        """What the re-check made of a finding: rated again on what still
+        stands (`payload`), or — None — no longer standing."""
+        with self._tx() as c:
+            if payload is None:
+                c.execute("UPDATE findings SET rescored=?, superseded_at=? WHERE id=?",
+                          (version, _now(), finding_id))
+            else:
+                c.execute("UPDATE findings SET rescored=?, severity=?, score=?, payload=?"
+                          " WHERE id=?",
+                          (version, payload.get("severity") or "info",
+                           float(payload.get("total_score") or 0),
+                           json.dumps(payload, default=str), finding_id))
+
+    def pending_notices_from(self, tenant_id: str, finding_id: int, entity_key: str,
+                             run_id: str) -> list[dict]:
+        """Undecided notices drawn from a finding: by its id, or — for one
+        written before notices recorded it — by its run and contractor."""
+        return self._query(
+            "SELECT notice_id, signal_ids FROM notices WHERE tenant_id=? AND"
+            " status='pending' AND (finding_id=? OR ((finding_id IS NULL OR"
+            " finding_id='') AND entity_key=? AND run_id=?))",
+            (tenant_id, str(finding_id), entity_key, run_id))
+
+    def withdraw_notice(self, tenant_id: str, notice_id: str, note: str) -> bool:
+        """Set an undecided notice aside because what it says no longer
+        stands: housekeeping, as `superseded` is, not a reviewer's rejection.
+        It stays on the Notices page with the reason."""
+        with self._tx() as c:
+            c.execute("UPDATE notices SET status='withdrawn', decided_by='system',"
+                      " decided_at=?, decision_note=? WHERE tenant_id=? AND notice_id=?"
+                      " AND status='pending'", (_now(), note, tenant_id, notice_id))
+            return c.rowcount() == 1
 
     def previous_signal_ids(self, entity_key: str, exclude_run: str = "") -> set[str]:
         """Rule ids already reported for this entity — used to suppress repeats."""
@@ -1336,13 +1419,16 @@ class Store:
         return seen
 
     def findings_for_run(self, run_id: str) -> list[dict]:
-        rows = self._query("SELECT id, payload FROM findings WHERE run_id=? AND tenant_id=?"
-                           " ORDER BY score DESC", (run_id, self.tenant_id))
+        rows = self._query("SELECT id, payload, rules_version FROM findings WHERE run_id=?"
+                           " AND tenant_id=? ORDER BY score DESC", (run_id, self.tenant_id))
         return [_with_id(r) for r in rows]
 
     def search_findings(self, severity: str = "", since: str = "",
                         entity_key: str = "", limit: int = 50) -> list[dict]:
-        sql = ["SELECT id, payload FROM findings WHERE tenant_id=?"]
+        """Findings that stand, newest first: not those a clean screen or the
+        rules now have overtaken (`superseded_at`), which stay in history."""
+        sql = ["SELECT id, payload, rules_version FROM findings WHERE tenant_id=?"
+               " AND superseded_at IS NULL"]
         params: list = [self.tenant_id]
         if severity:
             sql.append("AND severity=?")
@@ -1374,7 +1460,8 @@ class Store:
     def recent_findings(self, limit: int = 50) -> list[dict]:
         return self._query(
             "SELECT run_id, entity_name, severity, score, created_at FROM findings"
-            " WHERE tenant_id=? ORDER BY id DESC LIMIT ?", (self.tenant_id, limit))
+            " WHERE tenant_id=? AND superseded_at IS NULL ORDER BY id DESC LIMIT ?",
+            (self.tenant_id, limit))
 
     # --------------------------------------------------------------- notices
     def create_notice(self, *, run_id: str, entity_key: str, entity_name: str,
@@ -1421,10 +1508,13 @@ class Store:
     def notified_signal_ids(self, entity_key: str) -> set[str]:
         """Evidence about this contractor that a notice has already covered.
 
-        Any status counts. An approved notice has been said; a rejected one is
-        a reviewer deciding it should not be — the only labelled false positive
-        this tool gets — and raising the same evidence again would overrule
-        them. A superseded one was replaced by a notice that carried it on.
+        Any status counts but one. An approved notice has been said; a
+        rejected one is a reviewer deciding it should not be — the only
+        labelled false positive this tool gets — and raising the same evidence
+        again would overrule them. A superseded one was replaced by a notice
+        that carried it on. A withdrawn one does not count: it was set aside
+        because some of what it said no longer stands, and what still does may
+        be raised again.
 
         Notices written before `signal_ids` existed have none recorded, so the
         signals of the finding each one was raised from stand in for them.
@@ -1433,8 +1523,8 @@ class Store:
         """
         seen: set[str] = set()
         rows = self._query(
-            "SELECT run_id, signal_ids FROM notices WHERE tenant_id=? AND entity_key=?",
-            (self.tenant_id, entity_key))
+            "SELECT run_id, signal_ids FROM notices WHERE tenant_id=? AND entity_key=?"
+            " AND status <> 'withdrawn'", (self.tenant_id, entity_key))
         legacy_runs: list[str] = []
         for r in rows:
             try:
@@ -2718,6 +2808,21 @@ class Store:
         """{job: its last call}, for /health and the system check."""
         return {r["job"]: r for r in self._query("SELECT * FROM job_calls")}
 
+    def rate_count(self, bucket: str, visitor: str, period: str) -> int:
+        row = self._one("SELECT n FROM rate_counts WHERE bucket=? AND visitor=? AND period=?",
+                        (bucket, visitor, period))
+        return int(row["n"]) if row else 0
+
+    def rate_add(self, bucket: str, counts: list[tuple[str, str]], prune_before: str) -> None:
+        """One more for each (visitor, period); and rows for periods before
+        `prune_before` go."""
+        with self._tx() as c:
+            for visitor, period in counts:
+                c.execute("INSERT INTO rate_counts (bucket, visitor, period, n) VALUES"
+                          " (?,?,?,1) ON CONFLICT (bucket, visitor, period) DO UPDATE SET"
+                          " n=rate_counts.n+1", (bucket, visitor, period))
+            c.execute("DELETE FROM rate_counts WHERE period < ?", (prune_before,))
+
     def all_active_watchlists(self) -> list[dict]:
         """Every tenant's active watchlists — for the scheduler, not the API."""
         return self._query("SELECT * FROM watchlists WHERE active=1 ORDER BY tenant_id")
@@ -2951,7 +3056,7 @@ class Store:
             f" WHERE c.tenant_id=? AND ({clause}) GROUP BY c.entity_key) e"
             f" LEFT JOIN entity_screens s ON s.tenant_id=? AND s.entity_key=e.entity_key"
             f" LEFT JOIN findings f ON f.id=(SELECT MAX(id) FROM findings g WHERE"
-            f" g.tenant_id=? AND g.entity_key=e.entity_key)"
+            f" g.tenant_id=? AND g.entity_key=e.entity_key AND g.superseded_at IS NULL)"
             f" ORDER BY {self._SEVERITY_RANK}, e.obligated DESC, e.entity_key"
             f" LIMIT ? OFFSET ?",
             (self.tenant_id, *params, self.tenant_id, self.tenant_id, limit, offset))
@@ -3290,8 +3395,8 @@ class Store:
         rows = self._query(sql, tuple(params))
         for r in rows:
             latest = self._one(
-                "SELECT severity, score, created_at FROM findings"
-                " WHERE tenant_id=? AND entity_key=? ORDER BY id DESC LIMIT 1",
+                "SELECT severity, score, created_at FROM findings WHERE tenant_id=? AND"
+                " entity_key=? AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
                 (self.tenant_id, r["entity_key"]))
             r["severity"] = latest["severity"] if latest else None
             r["score"] = latest["score"] if latest else None
@@ -3309,7 +3414,7 @@ class Store:
     def latest_severity(self, entity_key: str) -> dict:
         """The latest finding's severity and date for one contractor, or {}."""
         return self._one("SELECT severity, created_at FROM findings WHERE tenant_id=? AND"
-                         " entity_key=? ORDER BY id DESC LIMIT 1",
+                         " entity_key=? AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
                          (self.tenant_id, entity_key)) or {}
 
     def search_officers(self, q: str = "", limit: int = 25, offset: int = 0) -> list[dict]:
@@ -3394,7 +3499,8 @@ class Store:
         for r in rows:
             latest = self._one(
                 "SELECT severity FROM findings WHERE tenant_id=? AND entity_key=?"
-                " ORDER BY id DESC LIMIT 1", (self.tenant_id, r["entity_key"]))
+                " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
+                (self.tenant_id, r["entity_key"]))
             r["severity"] = latest["severity"] if latest else None
         return rows
 
@@ -3432,7 +3538,7 @@ class Store:
         an entity screened weekly for a year would otherwise dominate the chart."""
         rows = self._query(
             "SELECT entity_key, severity FROM findings WHERE tenant_id=?"
-            " ORDER BY id DESC", (self.tenant_id,))
+            " AND superseded_at IS NULL ORDER BY id DESC", (self.tenant_id,))
         seen: set[str] = set()
         counts: dict[str, int] = {}
         for r in rows:
@@ -3443,8 +3549,9 @@ class Store:
         return counts
 
     def signal_category_counts(self, limit_findings: int = 200) -> dict[str, int]:
-        rows = self._query("SELECT payload FROM findings WHERE tenant_id=?"
-                           " ORDER BY id DESC LIMIT ?", (self.tenant_id, limit_findings))
+        rows = self._query("SELECT payload FROM findings WHERE tenant_id=? AND"
+                           " superseded_at IS NULL ORDER BY id DESC LIMIT ?",
+                           (self.tenant_id, limit_findings))
         counts: dict[str, int] = {}
         for r in rows:
             try:
@@ -3524,6 +3631,10 @@ def _with_id(row: dict) -> dict:
     except Exception:
         payload = {}
     payload["finding_id"] = row.get("id")
+    if "rules_version" in row:
+        # The rules it was made under, and whether those are the rules now.
+        payload["rules_version"] = int(row.get("rules_version") or 0)
+        payload["current_rules"] = payload["rules_version"] >= RULES_VERSION
     for signal in payload.get("signals", []):
         if not signal.get("signal_id"):
             signal["signal_id"] = signal_key(signal.get("rule_id", ""),

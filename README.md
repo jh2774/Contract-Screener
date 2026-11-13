@@ -1470,7 +1470,10 @@ columns are added explicitly.
   (`SANCTION-01`, critical); the same distinctive name (`SANCTION-02`, high); a close variant
   (`SANCTION-03`, medium). A non-exact match to a company listed only abroad, where nothing in
   the contractor's name marks it as that company's U.S. arm ("… USA"), is recorded but not raised
-  (`SANCTION-04`, low).
+  (`SANCTION-04`, low). A match on one distinctive word alone, the contractor's name saying more
+  besides ("4 STAR TECHNOLOGIES" and a Russian "JSC STAR"), is not raised at all unless
+  something beyond the name supports it: the contractor's awards place it abroad, or the listed
+  company has an address in the United States (`SANCTION-03`, medium).
 - **CIK resolution is conservative** (≥0.86 similarity with a matching first token). It will
   miss subsidiaries that file under an unrelated name before it will attribute the wrong
   company's filings.

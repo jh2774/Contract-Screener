@@ -126,6 +126,8 @@ ROWS = [
     {"_id": "s3", "source": SDN, "type": "Vessel", "name": "VICTORY"},
     {"_id": "s4", "source": SDN, "type": "Entity", "name": "ACME DYNAMICS LLC",
      "programs": "IRAN", "addresses": "Tehran, IR"},
+    {"_id": "s5", "source": SDN, "type": "Entity", "name": "PEGASUS AVIONIKA",
+     "programs": "RUSSIA-EO14024", "addresses": "Moscow, RU"},
 ]
 
 
@@ -138,7 +140,7 @@ def lists_with(rows=ROWS) -> sl.ScreeningLists:
 def test_people_ships_and_aircraft_are_not_matched_against_companies():
     lists = lists_with()
     assert [e.name for e in lists.index().entries] == ["Hikvision", "LLC AXIOM",
-                                                       "ACME DYNAMICS LLC"]
+                                                       "ACME DYNAMICS LLC", "PEGASUS AVIONIKA"]
     assert lists.screen("VICTORY SYSTEMS LLC") == []
 
 
@@ -166,12 +168,60 @@ def test_matches_are_graded_by_how_good_they_are_and_where_the_company_is():
     [s] = engine.rule_sanctions_hit(arm, ctx())
     assert (s.rule_id, s.severity) == ("SANCTION-02", "high"), "its U.S. arm, by name"
 
-    [weak] = lists.screen("AXIOM TECHNOLOGIES LLC")
-    [s] = engine.rule_sanctions_hit(weak, ctx())
+    [abroad] = lists.screen("PEGASUS AVIONIKA SYSTEMS INC")
+    [s] = engine.rule_sanctions_hit(abroad, ctx())
     assert (s.rule_id, s.severity) == ("SANCTION-04", "low")
     assert "Russia" in s.rationale and "recorded rather than flagged" in s.rationale
-    [s] = engine.rule_sanctions_hit(weak, ctx(countries=["RUS"]))
+    [s] = engine.rule_sanctions_hit(abroad, ctx(countries=["RUS"]))
     assert s.severity == "high", "a contractor itself abroad is not let off"
+
+    # One ordinary word in common, and nothing else: not raised at all.
+    [weak] = lists.screen("AXIOM TECHNOLOGIES LLC")
+    assert weak.meta["match"] == "single" and "one distinctive word" in weak.text
+    assert engine.rule_sanctions_hit(weak, ctx()) == []
+    [s] = engine.rule_sanctions_hit(weak, ctx(countries=["RUS"]))
+    assert (s.rule_id, s.severity) == ("SANCTION-03", "medium"), "a contractor abroad is"
+    assert "outside the United States" in s.rationale
+
+
+@pytest.mark.parametrize("contractor,listed", [
+    # The false matches on the live site on 12 November 2026: American
+    # contractors, and companies in Russia, Belarus and the UAE.
+    ("AXIOM TECHNOLOGIES LLC", "LLC AXIOM"),
+    ("MATRIX DESIGN GROUP, INC", "MATRIX LLC"),
+    ("ELEMENT 119 LLC", "JSC Element"),
+    ("ELEMENT 119 LLC", "JOINT STOCK COMPANY ELEMENT"),
+    ("ADDITIVE SPACE TECHNOLOGIES, INC.", "JSC ADDITIVE TECHNOLOGIES CENTER"),
+    ("ADDITIVE SPACE TECHNOLOGIES, INC.", "LLC LABORATORY OF ADDITIVE TECHNOLOGIES"),
+    ("PEGASUS AEROSPACE, INC.", "Pegasus"),
+    ("IBC MATERIALS AND TECHNOLOGIES, LLC", "LLC IBC"),
+    ("4 STAR TECHNOLOGIES, INC.", "Joint Stock Company STAR"),
+])
+def test_one_ordinary_word_in_common_is_only_a_single_match(contractor, listed):
+    assert sl.strength(sl.key_of(contractor), sl.key_of(listed)) == "single"
+    doc = Document(source="screening_lists", key="list:x", text="", meta={
+        "match": "single", "listed_abroad": True, "listed_countries": "Russia"})
+    assert engine.rule_sanctions_hit(doc, ctx(contractor, ["USA"])) == []
+
+
+@pytest.mark.parametrize("contractor,listed,kind", [
+    ("Hikvision USA Inc", "Hikvision", "core"),              # its U.S. arm, by name
+    ("Huawei Technologies USA Inc", "Huawei Technologies Co., Ltd.", "core"),
+    ("Huawei", "Huawei Technologies Co., Ltd.", "core"),     # nothing said besides
+    ("Kaspersky Lab", "Joint Stock Company Kaspersky Lab", "exact"),
+    ("PEGASUS AVIONIKA SYSTEMS INC", "PEGASUS AVIONIKA", "core"),
+])
+def test_the_matches_that_matter_are_not_weakened(contractor, listed, kind):
+    assert sl.strength(sl.key_of(contractor), sl.key_of(listed)) == kind
+
+
+def test_a_single_match_to_a_company_listed_in_the_united_states_is_raised():
+    doc = Document(source="screening_lists", key="list:x", text="", meta={
+        "match": "single", "listed_abroad": False, "listed_countries": "US",
+        "entry": "STAR LLC", "list": "Commerce Denied Persons List"})
+    [s] = engine.rule_sanctions_hit(doc, ctx("4 STAR TECHNOLOGIES", ["USA"]))
+    assert (s.rule_id, s.severity) == ("SANCTION-03", "medium")
+    assert "address in the United States" in s.rationale
 
 
 def test_a_list_entry_does_not_also_count_as_the_country_being_named():

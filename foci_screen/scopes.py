@@ -186,11 +186,15 @@ def month_range(month: str) -> tuple[str, str]:
 #      compound flag; a contractor's first screen no longer scored as if every
 #      document were news; a credit agreement's "Bankruptcy Event" definition
 #      weighed as one; every flag says what was found, in a sentence or two.
-#      9 Nov, not yet deployed: a finding never rated below its worst flag
-#      (a sanctions match rated by the match); a contractor that screened
-#      clean before is not on its first screen again
+#      9 Nov: a finding never rated below its worst flag (a sanctions match
+#      rated by the match); a contractor that screened clean before is not on
+#      its first screen again
+#   6  12 Nov 2026: a sanctions or export-list match on one distinctive word,
+#      the contractor's name saying more besides ("4 STAR TECHNOLOGIES" and
+#      "JSC STAR"), raised only with something beyond the name; and a clean
+#      screen means the contractor's earlier findings no longer stand
 # Once a version is deployed, a further change takes the next number.
-RULES_VERSION = 5
+RULES_VERSION = 6
 
 
 def rescreen_before(days: int = 30, now: datetime | None = None) -> str:

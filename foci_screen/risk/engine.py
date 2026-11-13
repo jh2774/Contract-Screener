@@ -755,6 +755,10 @@ SANCTION_MATCHES = {
     "exact": ("SANCTION-01", "critical", 2.6, "has the same name as"),
     "core": ("SANCTION-02", "high", 1.6, "has the same distinctive name as"),
     "variant": ("SANCTION-03", "medium", 0.9, "has a name close to that of"),
+    # One distinctive word in common (screening_lists.strength), raised only
+    # with something beyond the name: the contractor abroad, or the listed
+    # company at an address in the United States.
+    "single": ("SANCTION-03", "medium", 0.9, "shares a distinctive word of its name with"),
     # Not exact, and the listed company is abroad while nothing marks this
     # contractor as its U.S. arm: kept on the record, not raised.
     "abroad": ("SANCTION-04", "low", 0.3, "has a name like that of"),
@@ -793,7 +797,17 @@ def rule_sanctions_hit(doc: Document, ctx: RuleContext) -> list[Signal]:
         return []
     meta = doc.meta or {}
     kind = meta.get("match") or "variant"          # an earlier version's fuzzy match
-    if kind != "exact" and meta.get("listed_abroad") and not meta.get("us_arm") \
+    corroborated = ""
+    if kind == "single":
+        # One ordinary word in common is how "4 STAR TECHNOLOGIES" met "JSC
+        # STAR" in Perm. Without something beyond the name it is not raised.
+        if _foreign_contractor(ctx):
+            corroborated = "the contractor's awards place it outside the United States"
+        elif meta.get("listed_countries") and not meta.get("listed_abroad"):
+            corroborated = "the listed company has an address in the United States"
+        else:
+            return []
+    elif kind != "exact" and meta.get("listed_abroad") and not meta.get("us_arm") \
             and not _foreign_contractor(ctx):
         kind = "abroad"
     rule_id, severity, weight, how = SANCTION_MATCHES.get(kind, SANCTION_MATCHES["variant"])
@@ -814,6 +828,9 @@ def rule_sanctions_hit(doc: Document, ctx: RuleContext) -> list[Signal]:
                       f"{meta.get('listed_countries') or 'other countries'}, and nothing in "
                       f"this contractor's name marks it as that company's U.S. arm, so it "
                       f"is recorded rather than flagged.")
+    if corroborated:
+        rationale += (f" Only one distinctive word of the two names is the same; it is "
+                      f"raised because {corroborated}.")
     score = _score("SANCTIONS", ctx, weight * (0.8 if whose != "contractor" else 1.0))
     return [Signal(
         rule_id=rule_id, category="SANCTIONS", severity=severity, score=score,
@@ -1388,13 +1405,22 @@ def build_finding(entity: Entity, contracts: list[Contract], signals: list[Signa
                   run_id: str = "") -> Finding:
     signals = dedupe(signals + correlate(signals, contracts))
     ordered = sorted(signals, key=lambda s: -s.score)
+    total, severity = rate([(s.score, s.severity) for s in ordered])
+    return Finding(entity=entity, signals=ordered, contracts=contracts,
+                   total_score=total, severity=severity, run_id=run_id)
+
+
+def rate(flags: list[tuple[float, str]]) -> tuple[float, str]:
+    """A finding's total score and rating from its flags' (score, rating).
+    Also how a finding recorded under earlier rules is rated again once the
+    flags the rules no longer raise are taken out (risk/rescore.py)."""
+    ordered = sorted(flags, key=lambda f: -f[0])
     if not ordered:
-        return Finding(entity=entity, signals=[], contracts=contracts,
-                       total_score=0.0, severity="info", run_id=run_id)
+        return 0.0, "info"
 
     # Diminishing returns: a pile of weak hits should not out-score one strong
     # one. Steep decay means the composite is dominated by the top signal.
-    total = round(sum(s.score * (0.6 ** i) for i, s in enumerate(ordered)), 2)
+    total = round(sum(score * (0.6 ** i) for i, (score, _) in enumerate(ordered)), 2)
     severity = band(total)
 
     # Corroboration cap. Accumulating many low-confidence signals must not
@@ -1409,12 +1435,9 @@ def build_finding(entity: Entity, contracts: list[Contract], signals: list[Signa
     # below its worst flag. Read off the score alone, the exact SDN name of a
     # contractor's parent (CRITICAL, scored 24.96 for being the parent's) made
     # a HIGH finding, and a notice headed [HIGH] over a [CRITICAL] flag.
-    top_rank = max(SEVERITY_ORDER.index(s.severity) for s in ordered)
+    top_rank = max(SEVERITY_ORDER.index(sev) for _, sev in ordered)
     corroborated = sum(
-        1 for s in ordered if SEVERITY_ORDER.index(s.severity) >= top_rank) >= 2
+        1 for _, sev in ordered if SEVERITY_ORDER.index(sev) >= top_rank) >= 2
     cap_rank = min(len(SEVERITY_ORDER) - 1, top_rank + (1 if corroborated else 0))
     rank = max(top_rank, min(SEVERITY_ORDER.index(severity), cap_rank))
-    severity = SEVERITY_ORDER[rank]
-
-    return Finding(entity=entity, signals=ordered, contracts=contracts,
-                   total_score=total, severity=severity, run_id=run_id)
+    return total, SEVERITY_ORDER[rank]

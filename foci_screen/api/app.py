@@ -50,8 +50,10 @@ from ..notify.gmail import GmailNotifier
 from ..notify.mailer import LABEL as LABEL_OF_MAIL
 from ..notify.mailer import Mailer
 from ..risk import catalogue as rule_catalogue
+from ..risk import rescore
 from ..store import DRIVER_MISSING, Store, annotate_diff, postgres_driver_available
-from . import auth
+from . import auth, limits
+from .headers import SecurityHeaders
 from .schemas import (
     MAX_ALERT_RECIPIENTS,
     AccountPortfolio,
@@ -154,6 +156,21 @@ def _key_presented(authorization: str, x_api_key: str) -> str:
                                  if authorization.lower().startswith("bearer ") else "")
 
 
+def visitor_limit(bucket: str):
+    """A dependency: on a public site, count `bucket` for a visitor who is
+    neither signed in nor holding a key the site knows, and refuse them past
+    their ration (api/limits.py). Accounts and key holders are not counted."""
+    async def counted(request: Request, authorization: str = Header(default=""),
+                      x_api_key: str = Header(default="")) -> None:
+        if not cfg.public or session_user(request) is not None:
+            return
+        presented = _key_presented(authorization, x_api_key)
+        if presented and auth.resolve_tenant(keymap, presented):
+            return
+        limits.check(store_for(auth.DEFAULT_TENANT), bucket, request)
+    return counted
+
+
 def _vouched_account(user: dict) -> bool:
     """Whether the people who run the site stand behind this account: it is
     in a workspace a key opens, or one they or an invitation made — not one
@@ -237,6 +254,8 @@ app = FastAPI(
     description="Screens federal contract awards and contractor disclosures for "
                 "Foreign Ownership, Control or Influence and intellectual-property risk.",
 )
+
+app.add_middleware(SecurityHeaders)       # api/headers.py: CSP, no framing, and the rest
 
 if cfg.cors_origin_list:
     app.add_middleware(
@@ -1329,7 +1348,8 @@ def _first_screen(store: Store, body: ScreenRequest) -> bool:
     return not store.contracts_where(column, value, 1)
 
 
-@app.post("/v1/screens", status_code=202, tags=["screens"])
+@app.post("/v1/screens", status_code=202, tags=["screens"],
+          dependencies=[Depends(visitor_limit("screens"))])
 def create_screen(body: ScreenRequest, request: Request,
                   tenant: str = Depends(require_tenant)) -> dict:
     """Start a screen. An admin's starts at once; anyone else's at once during
@@ -1803,7 +1823,8 @@ def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
     }
 
 
-@app.get("/v1/scopes/lookup", tags=["portfolio"])
+@app.get("/v1/scopes/lookup", tags=["portfolio"],
+          dependencies=[Depends(visitor_limit("lookups"))])
 def lookup_scope(q: str = Query(..., min_length=2, max_length=300),
                  store: Store = Depends(tenant_store)) -> dict:
     """An office or agency, by name or code, and how far this workspace has got
@@ -1814,7 +1835,8 @@ def lookup_scope(q: str = Query(..., min_length=2, max_length=300),
             "portfolio_key": key}
 
 
-@app.post("/v1/scopes/watch", status_code=201, tags=["portfolio"])
+@app.post("/v1/scopes/watch", status_code=201, tags=["portfolio"],
+          dependencies=[Depends(visitor_limit("screens"))])
 def watch_scope(body: ScopeWatch, request: Request,
                 tenant: str = Depends(require_tenant),
                 admin: bool = Depends(is_admin),
@@ -1980,7 +2002,8 @@ def _picked_under_name(store: Store, key: str) -> dict | None:
     return None
 
 
-@app.get("/v1/entities/{entity_key}/formd", tags=["fundraising"])
+@app.get("/v1/entities/{entity_key}/formd", tags=["fundraising"],
+          dependencies=[Depends(visitor_limit("lookups"))])
 def entity_formd(entity_key: str, refresh: bool = Query(False),
                  store: Store = Depends(tenant_store)) -> dict:
     """A contractor's Form D fundraising notices, once its SEC record is picked.
@@ -2029,7 +2052,8 @@ def _vehicles() -> VehicleConnector:
     return VehicleConnector(HttpClient(quicker))
 
 
-@app.get("/v1/entities/{entity_key}/vehicles", tags=["fundraising"])
+@app.get("/v1/entities/{entity_key}/vehicles", tags=["fundraising"],
+          dependencies=[Depends(visitor_limit("lookups"))])
 def entity_vehicles(entity_key: str, store: Store = Depends(tenant_store)) -> dict:
     """Investment funds named after a contractor, as last looked up.
 
@@ -2042,7 +2066,8 @@ def entity_vehicles(entity_key: str, store: Store = Depends(tenant_store)) -> di
             **vehicles_engine.view(store, key)}
 
 
-@app.post("/v1/entities/{entity_key}/vehicles", tags=["fundraising"])
+@app.post("/v1/entities/{entity_key}/vehicles", tags=["fundraising"],
+          dependencies=[Depends(visitor_limit("lookups"))])
 def change_entity_vehicles(entity_key: str, body: VehicleRequest,
                            store: Store = Depends(tenant_store)) -> dict:
     """Look a name up on EDGAR, switch alerts on or off, or mark a fund unrelated.
@@ -2087,7 +2112,8 @@ def change_entity_vehicles(entity_key: str, body: VehicleRequest,
     return entity_vehicles(key, store)
 
 
-@app.post("/v1/entities/{entity_key}/vehicles/managers", tags=["fundraising"])
+@app.post("/v1/entities/{entity_key}/vehicles/managers", tags=["fundraising"],
+          dependencies=[Depends(visitor_limit("lookups"))])
 def find_fund_managers(entity_key: str, body: ManagerRequest,
                        store: Store = Depends(tenant_store)) -> dict:
     """Find the investment firms that manage a contractor's funds.
@@ -2456,15 +2482,31 @@ def _hours_ago(hours: float) -> str:
     return when.replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
+SCHEDULER_ONLY = ("This is the site's scheduled job: it answers Vercel's schedules, which "
+                  "send CRON_SECRET, and the admin key.")
+
+
 async def scheduler_tenant(request: Request, authorization: str = Header(default=""),
                            x_api_key: str = Header(default="")) -> str:
-    """Who may ask for the scheduled work: Vercel's Schedules, which bear
-    CRON_SECRET when it is set, or whoever require_tenant lets in — on a
-    public site anyone, since all it does is work that is due."""
-    if cfg.cron_secret and secrets.compare_digest(
-            authorization.encode(), f"Bearer {cfg.cron_secret}".encode()):
+    """Who may ask for the scheduled work.
+
+    With CRON_SECRET set: Vercel's schedules, which send it, and the admin
+    key (or CRON_SECRET itself, as FOCI_ALERTS_KEY) for the GitHub workflows
+    — nobody else, on a public site too. Each call starts a screen or an
+    alerts check, which reads from the SEC and the other sources and runs for
+    minutes; anyone at all could ask for that over and over.
+
+    Without it, whoever require_tenant lets in, as before: on a public site
+    anyone, since all it does is work that is due."""
+    if not cfg.cron_secret:
+        return await require_tenant(request, authorization, x_api_key)
+    if secrets.compare_digest(authorization.encode(), f"Bearer {cfg.cron_secret}".encode()):
         return auth.DEFAULT_TENANT
-    return await require_tenant(request, authorization, x_api_key)
+    presented = _key_presented(authorization, x_api_key)
+    tenant = auth.resolve_tenant(keymap, presented) if presented else ""
+    if not tenant:
+        raise HTTPException(401, SCHEDULER_ONLY, headers={"WWW-Authenticate": "Bearer"})
+    return tenant
 
 
 @app.post("/v1/schedule/alerts", tags=["alerts"])
@@ -2592,9 +2634,26 @@ def scheduled_watchlist(request: Request, _tenant: str = Depends(scheduler_tenan
     site = store_for(auth.DEFAULT_TENANT)
     site.note_job("screens", "asked")
     result = _scheduled_watchlist(request, site)
-    site.note_job("screens", result["status"],
-                  worked=result["status"] not in ("not a screening time", "nothing due"))
+    idle = result["status"] in ("not a screening time", "nothing due")
+    site.note_job("screens", result["status"], worked=not idle)
+    if idle:
+        _rescore_old_findings(site)
     return result
+
+
+def _rescore_old_findings(site: Store) -> None:
+    """Findings made under earlier rules, checked against the rules now, a
+    batch at a time (risk/rescore.py): on the scheduler's calls that have no
+    screen to run, so a few hundred take an hour or two, and then each call
+    finds nothing to do."""
+    try:
+        counts = rescore.run(site)
+    except Exception as exc:            # noqa: BLE001 - housekeeping; the call still answers
+        log.warning("could not check findings made under earlier rules: %s", exc)
+        return
+    if counts["checked"]:
+        log.info("findings made under earlier rules, checked against the rules now: %s",
+                 counts)
 
 
 def _scheduled_watchlist(request: Request, site: Store) -> dict:
@@ -2925,7 +2984,8 @@ def _awards(n) -> str:
     return f"{n} award{'' if n == 1 else 's'}"
 
 
-@app.get("/v1/suggest", tags=["search"])
+@app.get("/v1/suggest", tags=["search"],
+          dependencies=[Depends(visitor_limit("lookups"))])
 def suggest(q: str = Query("", max_length=120),
             store: Store = Depends(tenant_store)) -> dict:
     """What the search box offers while somebody is typing.
@@ -2986,7 +3046,8 @@ SEARCH_KINDS = {"entity": "entities", "contract": "contracts",
                 "officer": "officers", "agency": "agencies"}
 
 
-@app.get("/v1/search", tags=["search"])
+@app.get("/v1/search", tags=["search"],
+          dependencies=[Depends(visitor_limit("lookups"))])
 def search(request: Request, q: str = Query("", max_length=200),
            kind: str = Query("all", pattern="^(all|entity|contract|officer|agency)$"),
            limit: int = Query(10, ge=1, le=100),
@@ -3482,7 +3543,8 @@ def clear_watchlist_policy(watchlist_id: str,
             "policy": policy.to_dict()}
 
 
-@app.post("/v1/watchlists/{watchlist_id}/run", status_code=202, tags=["watchlists"])
+@app.post("/v1/watchlists/{watchlist_id}/run", status_code=202, tags=["watchlists"],
+          dependencies=[Depends(visitor_limit("screens"))])
 def run_watchlist(watchlist_id: str, request: Request,
                   tenant: str = Depends(require_tenant)) -> dict:
     store = store_for(tenant)
@@ -3520,10 +3582,13 @@ def deactivate_watchlist(watchlist_id: str,
 
 # ----------------------------------------------------------------- notices
 
-# `superseded` is housekeeping, not a decision: an undecided draft replaced by
-# a newer one for the same contractor. It must be filterable, or the history of
-# a contractor's notices would have holes a reviewer could not account for.
-NOTICE_STATUS = "^(|pending|approved|rejected|drafted|sent|suppressed|superseded)$"
+# `superseded` and `withdrawn` are housekeeping, not decisions: an undecided
+# draft replaced by a newer one for the same contractor, or one drawn from a
+# flag the rules no longer raise (risk/rescore.py). They must be filterable, or
+# the history of a contractor's notices would have holes a reviewer could not
+# account for.
+NOTICE_STATUS = ("^(|pending|approved|rejected|drafted|sent|suppressed|superseded"
+                 "|withdrawn)$")
 
 
 @app.get("/v1/notices", tags=["notices"])

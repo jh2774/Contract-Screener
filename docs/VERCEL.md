@@ -170,8 +170,8 @@ GitHub → the repository → **Settings** → **Secrets and variables** → **A
 **Variables** tab → `FOCI_SITE_URL` → `https://contractscreener.com` (no slash at the end).
 Create it if it is not there; change it if it points anywhere else.
 
-The secret `FOCI_ALERTS_KEY` is no longer needed, since the site needs no key. Delete it, or
-leave it set to the admin key.
+The secret `FOCI_ALERTS_KEY`: once `CRON_SECRET` is set on the site (below), set this to the
+same value, so the workflows still get in. Until then it is not needed.
 
 To try it: **Actions** → **Daily alerts** → **Run workflow**.
 
@@ -210,11 +210,20 @@ twice: a workspace checked in the last 12 hours, by either job or by someone ope
 Portfolio page, is skipped, and an alert never repeats something it has sent — a second check
 only ever finds what is new since.
 
-Optional, and worth doing: add `CRON_SECRET` in Vercel (**Settings** → **Environment
-Variables**, any long random string). Vercel sends it with every scheduled call by itself;
-the daily check then answers only Vercel, and the screens schedule is recognised even on a
-site that needs a key. To see that the schedules ran: Vercel → the project → **Schedules**,
-or the logs for `/v1/schedule/watchlists` and `/v1/schedule/daily`.
+**Lock the schedules to Vercel: add `CRON_SECRET`.** In Vercel → **Settings** →
+**Environment Variables**, add `CRON_SECRET`, any long random string, and redeploy. Vercel
+sends it with every scheduled call by itself. Without it anyone on the internet can ask the
+site to run the next screen or alerts check, over and over; with it, `/v1/schedule/*` answers
+only Vercel and the admin key. Then set the GitHub secret `FOCI_ALERTS_KEY` (step 6, above) to
+the same value, so the GitHub workflows still get in. To see that the schedules ran: Vercel →
+the project → **Schedules**, or the logs for `/v1/schedule/watchlists` and
+`/v1/schedule/daily`.
+
+**Visitors without an account** can start 6 screens an hour and 20 a day from one
+connection, and 200 a day between all of them; and make 300 lookups an hour (search
+suggestions, funds named after a contractor). Signed-in accounts and the admin key are not
+limited. Past the limit the site says so and suggests signing in or creating an account. The
+counts are kept by a hash of the visitor's address, never the address (`api/limits.py`).
 
 ## 7. Sending notices
 
