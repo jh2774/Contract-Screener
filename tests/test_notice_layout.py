@@ -332,6 +332,10 @@ def test_every_rule_the_engine_can_raise_is_in_the_catalogue():
     ids = set(re.findall(r'"((?:[A-Z]+-)+\d\d)"', source))
     ids |= {f"EDGAR-8K-{code}" for code in engine.EIGHT_K_ITEMS}
     ids |= {rule for rule, *_ in engine.SANCTION_MATCHES.values()}
+    # The finance flags take their ids from financials.py's indicators.
+    from foci_screen import financials
+    ids |= set(re.findall(r'"(FIN-[A-Z]+-\d\d)"',
+                          pathlib.Path(financials.__file__).read_text(encoding="utf-8")))
     missing = sorted(i for i in ids if i not in catalogue.RULES)
     assert not missing, missing
     for rule_id, rule in catalogue.RULES.items():

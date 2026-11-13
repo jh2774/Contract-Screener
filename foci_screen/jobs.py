@@ -24,6 +24,7 @@ RQ can address it by import path.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import threading
 import traceback
@@ -33,7 +34,8 @@ from .connectors.browser import BrowserRenderer
 from .httpclient import HttpClient
 from .notify import render as render_notice
 from .pipeline import Screener, ScreenOptions
-from .policy import decide_notice, policy_for, setting_note
+from .policy import decide_notice, policy_for, setting_note, site_only
+from .risk import engine
 from .store import Store
 
 log = logging.getLogger("foci.jobs")
@@ -149,6 +151,12 @@ def raise_notices(store: Store, findings, run_id: str,
     held: dict[str, int] = {}
 
     for finding in findings:
+        finding = for_notice(finding)
+        if not finding.signals:
+            reason = ("Only flags that stay on the site: the company's people, or the "
+                      "outlook for its finances.")
+            held[reason] = held.get(reason, 0) + 1
+            continue
         decision = decide_notice(
             finding.severity, finding.signals, policy,
             already_notified=store.notified_signal_ids(finding.entity.key()))
@@ -163,6 +171,16 @@ def raise_notices(store: Store, findings, run_id: str,
         store.supersede_pending(finding.entity.key(), by_notice_id=notice_id)
         raised.append(notice_id)
     return raised, held
+
+
+def for_notice(finding):
+    """The finding as a notice may tell it: without the flags that stay on the
+    site (policy.SITE_ONLY_CATEGORIES), and rated on what is left."""
+    kept = [s for s in finding.signals if not site_only(s)]
+    if len(kept) == len(finding.signals):
+        return finding
+    total, severity = engine.rate([(s.score, s.severity) for s in kept])
+    return dataclasses.replace(finding, signals=kept, total_score=total, severity=severity)
 
 
 def queue_notice(store: Store, finding, run_id: str, *,

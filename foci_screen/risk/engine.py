@@ -1093,6 +1093,105 @@ def rule_release_disclosure(doc: Document, ctx: RuleContext) -> list[Signal]:
         source_url=doc.url, is_new=True)]
 
 
+# ------------------------------------------------------------ the company's people
+# people.py reads them from the company's Form D and finds their ties; these
+# rules say so. Flags about the company, naming no one: who it is is shown to
+# signed-in accounts. They raise no notice yet (policy.SITE_ONLY_CATEGORIES).
+
+PEOPLE_SOURCE = "people"
+# (tie, tier) -> (rule, severity, base score). Scored like the others — up by
+# NEW_EVIDENCE_MULTIPLIER when new, which a first screen takes back — so the
+# rating stays the rule's.
+PERSON_TIES = {
+    ("place", "statutory"): ("PERSON-PLACE-01", "medium", 10.0),
+    ("place", "lower"): ("PERSON-PLACE-02", "low", 4.0),
+    ("listed", ""): ("PERSON-LIST-01", "high", 20.0),
+}
+_ADDRESS_IS = ("An address is where the filing says the person can be reached — not their "
+               "citizenship, and not where their loyalties lie.")
+_FOCI_ASKS = ("A FOCI review asks whether foreign persons hold key positions in a company "
+              "(32 CFR 117.11); the company can say. Who it is is shown to signed-in accounts.")
+
+
+def rule_person_tie(doc: Document, ctx: RuleContext) -> list[Signal]:
+    """A director, officer or promoter named on the company's Form D with an
+    address in a country of concern, or with the same name and country as an
+    individual on a U.S. sanctions or export list."""
+    if doc.source != PEOPLE_SOURCE:
+        return []
+    meta = doc.meta or {}
+    tie = meta.get("tie")
+    role = meta.get("role") or "related person"
+    level = (meta.get("tier") or "") if tie == "place" else ""
+    found = PERSON_TIES.get((tie, level))
+    if found is None:
+        return []
+    rule_id, severity, base = found
+    score = round(base * (NEW_EVIDENCE_MULTIPLIER if ctx.is_new else 1.0), 2)
+    if tie == "place":
+        # Here, not at the top: people.py reaches the connectors, which reach
+        # this module.
+        from ..people import TIER_SAID
+        country = meta.get("country") or "another country"
+        title = (f"{_article(role).capitalize()} {role} named on the company's Form D gives "
+                 f"an address in {country}")
+        summary = _sentence(doc.text, f"{country[:1].upper() + country[1:]} is "
+                                      f"{TIER_SAID.get(level, '')}.")
+        rationale = _sentence(_ADDRESS_IS, _FOCI_ASKS)
+    else:
+        listed = meta.get("list") or "a U.S. sanctions or export list"
+        title = (f"{_article(role).capitalize()} {role} named on the company's Form D has the "
+                 f"same name and country as an individual on the {listed}")
+        summary = doc.text
+        rationale = _sentence(
+            "Not confirmed: a name and a country are not a person"
+            + (", and the list gives a date of birth, which a Form D does not."
+               if meta.get("has_birth_date") else "."),
+            "Most such matches are another person of the same name.",
+            LIST_MEANING.get(listed, ""),
+            "Who it is, and the list's entry, are shown to signed-in accounts.")
+    return [Signal(rule_id=rule_id, category="PEOPLE", severity=severity, score=score,
+                   title=title, summary=summary, rationale=rationale,
+                   evidence=doc.text[:900], source=PEOPLE_SOURCE, source_url=doc.url,
+                   is_new=ctx.is_new)]
+
+
+PEOPLE_RULES = [rule_person_tie]
+
+
+# ------------------------------------------------------------ the company's finances
+# financials.py reads its statements (or, for a private company, its Form D
+# record) for how likely it is to need money soon. An outlook, not evidence:
+# never above MEDIUM, and on the site only (policy.SITE_ONLY_CATEGORIES).
+
+FINANCE_SOURCE = "financials"
+FINANCE_SCORES = {"low": 4.0, "medium": 10.0}
+_WHY_MONEY = ("A company that needs money soon has fewer choices about where it comes from. "
+              "New loans are usually secured on what it owns, its patents among them (an IP "
+              "lien); new investors, when money is scarce, can include foreign ones (FOCI). "
+              "This is a forecast, not a finding: a reason to watch its next filings.")
+
+
+def rule_financial_outlook(doc: Document, ctx: RuleContext) -> list[Signal]:
+    """What a company's finances suggest about its need for new money."""
+    meta = doc.meta or {}
+    if doc.source != FINANCE_SOURCE or not meta.get("indicator"):
+        return []
+    level = meta.get("level") if meta.get("level") in FINANCE_SCORES else "low"
+    score = round(FINANCE_SCORES[level] * (NEW_EVIDENCE_MULTIPLIER if ctx.is_new else 1.0), 2)
+    whose = meta.get("company") or ""
+    return [Signal(rule_id=meta["indicator"], category="FINANCE",
+                   severity=level, score=score, title=doc.title,
+                   summary=_sentence(doc.text, (f"From the financial statements of {whose}."
+                                                if whose else "")),
+                   rationale=_WHY_MONEY, evidence=doc.text[:900], source=FINANCE_SOURCE,
+                   source_url=doc.url, is_new=ctx.is_new)]
+
+
+FINANCE_RULES = [rule_financial_outlook]
+# Documents of these sources are read by their own rules alone.
+OWN_RULES = {PEOPLE_SOURCE: PEOPLE_RULES, FINANCE_SOURCE: FINANCE_RULES}
+
 DOCUMENT_RULES = [
     rule_edgar_8k_items,
     rule_foci_jurisdiction,
@@ -1128,7 +1227,11 @@ def evaluate_documents(docs: list[tuple[Document, Change | None]],
         ctx = RuleContext(entity=ctx_entity, contracts=contracts, is_new=is_new,
                           source_url=doc.url)
         change_note = _change_note(doc, change)
-        for rule in DOCUMENT_RULES:
+        # What a company files about its people, and the reading of its
+        # finances, are read by their own rules alone: "an address in Shenzhen,
+        # China" is not a document naming China, and "debt" in a ratio's
+        # summary is not a filing about debt.
+        for rule in OWN_RULES.get(doc.source, DOCUMENT_RULES):
             try:
                 fired = rule(scoped, ctx)
             except Exception:  # a bad rule must not sink the run
@@ -1406,6 +1509,14 @@ def build_finding(entity: Entity, contracts: list[Contract], signals: list[Signa
     signals = dedupe(signals + correlate(signals, contracts))
     ordered = sorted(signals, key=lambda s: -s.score)
     total, severity = rate([(s.score, s.severity) for s in ordered])
+    # The outlook for its finances is a forecast: on its own it takes a
+    # company to MEDIUM at most, however many of its flags agree. Evidence
+    # rates as ever.
+    if any(s.category == "FINANCE" for s in ordered):
+        _, found = rate([(s.score, s.severity) for s in ordered if s.category != "FINANCE"])
+        cap = SEVERITY_ORDER.index("medium")
+        severity = SEVERITY_ORDER[max(SEVERITY_ORDER.index(found),
+                                      min(SEVERITY_ORDER.index(severity), cap))]
     return Finding(entity=entity, signals=ordered, contracts=contracts,
                    total_score=total, severity=severity, run_id=run_id)
 

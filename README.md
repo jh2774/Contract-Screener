@@ -1474,6 +1474,23 @@ columns are added explicitly.
   besides ("4 STAR TECHNOLOGIES" and a Russian "JSC STAR"), is not raised at all unless
   something beyond the name supports it: the contractor's awards place it abroad, or the listed
   company has an address in the United States (`SANCTION-03`, medium).
+- **The company's people are screened from what the company files, not from who they are.**
+  The directors, executive officers and promoters on its Form D (once its SEC record is
+  confirmed) are checked for an address in a foreign adversary under 15 CFR 791.4
+  (`PERSON-PLACE-01`, medium) or in Belarus, Syria, the UAE, the British Virgin Islands, the
+  Cayman Islands or the Seychelles (`PERSON-PLACE-02`, low), and against the individuals on the
+  U.S. lists: the same name *and* country (`PERSON-LIST-01`, high, still unconfirmed). A name
+  alone is never a flag, and nothing is read from a name, birthplace or nationality. The flags
+  name no one; who they are about is shown to signed-in accounts only, and for now they raise
+  no notice and go in no email (`people.py`).
+- **A company's finances are read for one question: how likely it is to need money soon.**
+  New money is how foreign ownership or influence, and liens on patents, usually arrive. For a
+  company that files with the SEC, from its structured statements: cash runway, current ratio,
+  debt to EBITDA, interest cover, debt service coverage, debt due within a year against cash,
+  commitments off the balance sheet, and convertible debt (`FIN-*` flags). For a private
+  company, from its Form D record: whether its latest raise was a loan or note, and whether it
+  is past its own pace for raising. Forecasts, not findings: LOW or MEDIUM, never taking a
+  company past MEDIUM on their own, and for now on the site only (`financials.py`).
 - **CIK resolution is conservative** (≥0.86 similarity with a matching first token). It will
   miss subsidiaries that file under an unrelated name before it will attribute the wrong
   company's filings.

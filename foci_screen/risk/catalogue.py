@@ -58,6 +58,8 @@ REGULATIONS: dict[str, Regulation] = {
                             "persons", _ecfr(48, "52.225-13")),
     "export": Regulation("15 CFR part 744", "export licences for listed end users",
                          "https://www.ecfr.gov/current/title-15/part-744"),
+    "adversaries": Regulation("15 CFR 791.4", "the foreign adversaries of the United States",
+                              _ecfr(15, "791.4")),
     "itar": Regulation("22 CFR 127.7", "debarment from exporting defence articles",
                        _ecfr(22, "127.7")),
     "foreign-government": Regulation("DFARS 252.209-7002", "disclosure of ownership or "
@@ -120,6 +122,36 @@ RULES: dict[str, Rule] = {
     "SANCTION-04": Rule("a name is like that of a listed company abroad, with nothing to "
                         "mark the contractor as its U.S. arm (kept on the record only)",
                         ("sanctions",)),
+    "PERSON-PLACE-01": Rule("a director, officer or promoter on the company's Form D gives an "
+                            "address in a foreign adversary under 15 CFR 791.4 (on the site "
+                            "only, for now)", ("foci", "adversaries")),
+    "PERSON-PLACE-02": Rule("a director, officer or promoter on the company's Form D gives an "
+                            "address in Belarus, Syria, the UAE, the British Virgin Islands, "
+                            "the Cayman Islands or the Seychelles (on the site only, for now)",
+                            ("foci",)),
+    "FIN-CASH-01": Rule("the company's cash lasts under two years at last year's burn (a "
+                        "forecast, on the site only)", ("responsibility",)),
+    "FIN-LIQUIDITY-01": Rule("the company owes more within a year than it expects to turn "
+                             "into cash (a forecast, on the site only)", ("responsibility",)),
+    "FIN-LEVERAGE-01": Rule("debt is over 4x a year's EBITDA, or EBITDA is nil (a forecast, "
+                            "on the site only)", ("responsibility",)),
+    "FIN-COVERAGE-01": Rule("operating earnings cover interest under 3x (a forecast, on the "
+                            "site only)", ("responsibility",)),
+    "FIN-DSCR-01": Rule("earnings cover a year's interest and maturing debt under 1.25x (a "
+                        "forecast, on the site only)", ("responsibility",)),
+    "FIN-MATURITY-01": Rule("more debt falls due within a year than the company holds in cash "
+                            "(a forecast, on the site only)", ("responsibility",)),
+    "FIN-OFFBS-01": Rule("guarantees and commitments off the balance sheet are large against "
+                         "cash (a forecast, on the site only)", ("responsibility",)),
+    "FIN-CONVERT-01": Rule("the company has convertible debt, whose lenders can become owners "
+                           "(a forecast, on the site only)", ("foci",)),
+    "FIN-RAISE-01": Rule("a private company's latest Form D raises money by loans or notes (a "
+                         "forecast, on the site only)", ("foci",)),
+    "FIN-RAISE-02": Rule("a private company is past its usual pace for raising money (a "
+                         "forecast, on the site only)", ("foci",)),
+    "PERSON-LIST-01": Rule("a director, officer or promoter on the company's Form D has the "
+                           "same name and country as an individual on a U.S. sanctions or "
+                           "export list (on the site only, for now)", ("sanctions",)),
     "EXCL-SAM-01": Rule("SAM.gov's exclusion list matches the contractor by UEI or CAGE",
                         ("exclusion", "exclusion-current")),
     "EXCL-SAM-PARENT-01": Rule("SAM.gov's exclusion list matches the contractor's parent "

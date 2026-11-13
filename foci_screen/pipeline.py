@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
 
+from . import financials as financials_mod
+from . import people as people_mod
 from . import policy as screening
 from . import scopes as scopes_mod
 from .connectors.alerts import AlertConnector
@@ -762,6 +764,57 @@ class Screener:
         elif getattr(lists, "complete", True) is False:
             checked["Sanctions and export lists"] = ("Treasury's lists only: trade.gov's "
                                                      "combined list could not be downloaded")
+
+        # The company's people, as its own Form D names them (people.py): read
+        # from the Form D on record, once a person has confirmed which SEC
+        # filer the contractor is — never on a name match.
+        store = getattr(self, "store", None)
+        ciks = store.confirmed_ciks([entity.key()]) if hasattr(store, "confirmed_ciks") else {}
+        snapshot = store.formd_snapshot(next(iter(ciks))) if ciks else None
+        if snapshot and snapshot.get("filings"):
+            progress("  the company's people (its Form D)...")
+            cik = next(iter(ciks))
+
+            def company_people():
+                found = people_mod.ties(snapshot, lists)
+                # Kept for signed-in accounts, who see who matched and which
+                # entry; only when the lists were read, so an outage does not
+                # wipe what the last screen found.
+                if people_mod.index_for(lists) is not None:
+                    store.save_person_matches(entity.key(), {
+                        p["person_id"]: {"name": p["name"], "listed": p["listed"],
+                                         "same_name_only": p["same_name_only"]}
+                        for p in found if p["listed"] or p["same_name_only"]})
+                return people_mod.documents(snapshot, cik, found=found)
+            docs.extend(step("The company's people (Form D)", company_people))
+            if people_mod.index_for(lists) is None:
+                checked["The company's people (Form D)"] = (
+                    "addresses checked; names not checked against the lists' individuals, "
+                    "as trade.gov's combined list could not be downloaded")
+        else:
+            checked["The company's people (Form D)"] = (
+                "not checked: no Form D on record" if ciks else
+                "not checked: no SEC record confirmed for this contractor — pick one on its "
+                "page to add its Form D")
+
+        # How likely it is to need money soon (financials.py): its statements as
+        # the SEC publishes them, or, for a private company, its Form D record.
+        facts_cik = entity.cik or (next(iter(ciks)) if ciks else "")
+        http = getattr(self, "http", None)
+        if (facts_cik and http is not None) or snapshot:
+            progress("  the company's finances...")
+
+            def finances():
+                facts = financials_mod.fetch(http, facts_cik) if facts_cik and http else None
+                result = financials_mod.outlook(facts, snapshot, facts_cik)
+                if hasattr(store, "save_financials"):
+                    store.save_financials(entity.key(), result)
+                return financials_mod.documents(result, entity.key())
+            docs.extend(step("The company's finances", finances))
+        else:
+            checked["The company's finances"] = (
+                "not checked: no SEC record for this contractor, so no published financial "
+                "statements or Form D")
 
         if self.uspto.available:
             progress("  USPTO assignment records...")

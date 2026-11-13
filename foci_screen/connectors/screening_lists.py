@@ -259,6 +259,26 @@ class Entry:
     remarks: str = ""
 
 
+@dataclass
+class PersonEntry:
+    """An individual on a list, with what the list gives to tell one person
+    from another of the same name. Matched against the people a contractor
+    names in its filings (people.py), never against companies."""
+    entry_id: str
+    name: str
+    list_name: str
+    source: str
+    programs: str = ""
+    other_names: list[str] = field(default_factory=list)
+    addresses: str = ""
+    nationalities: str = ""     # as the list gives them, ";" between
+    citizenships: str = ""
+    dates_of_birth: str = ""
+    places_of_birth: str = ""
+    list_url: str = ""
+    info_url: str = ""
+
+
 def list_name(source: str) -> str:
     for start, readable in LIST_NAMES:
         if source.startswith(start):
@@ -345,6 +365,31 @@ def from_csl(text: str) -> list[Entry]:
     return out
 
 
+def people_from_csl(text: str) -> list[PersonEntry]:
+    """The individuals on the Consolidated Screening List."""
+    out = []
+    for row in csv.DictReader(io.StringIO(text.lstrip("﻿"))):
+        if (row.get("type") or "").strip().lower() != "individual":
+            continue
+        name = (row.get("name") or "").strip()
+        if not name:
+            continue
+        source = (row.get("source") or "").strip()
+        out.append(PersonEntry(
+            entry_id=(row.get("_id") or row.get("entity_number") or name)[:40],
+            name=name, list_name=list_name(source), source=source,
+            programs=(row.get("programs") or "").strip(),
+            other_names=_split(row.get("alt_names", "")),
+            addresses=(row.get("addresses") or "").strip(),
+            nationalities=(row.get("nationalities") or "").strip(),
+            citizenships=(row.get("citizenships") or "").strip(),
+            dates_of_birth=(row.get("dates_of_birth") or "").strip(),
+            places_of_birth=(row.get("places_of_birth") or "").strip(),
+            list_url=(row.get("source_list_url") or "").strip(),
+            info_url=(row.get("source_information_url") or "").strip()))
+    return out
+
+
 def _ofac_rows(text: str) -> list[list[str]]:
     return [[c.strip().strip('"') for c in row]
             for row in csv.reader(io.StringIO(text or "")) if row]
@@ -383,6 +428,7 @@ class ScreeningLists:
     def __init__(self, http) -> None:
         self.http = http
         self._index: Index | None = None
+        self._people: list[PersonEntry] = []
         self.coverage = ""          # what was read, or why not, for the run's notes
         self.complete = False       # every list, not Treasury's alone
 
@@ -397,6 +443,11 @@ class ScreeningLists:
         text = self._get(CSL_URL)
         if text:
             entries = from_csl(text)
+            # The individuals too, for the people a contractor names. Only from
+            # the consolidated list: Treasury's own files keep addresses apart,
+            # and a person's name with nothing to check it against is not
+            # matched (people.py).
+            self._people = people_from_csl(text)
         if entries:
             self.complete = True
             self.coverage = ""
@@ -423,6 +474,11 @@ class ScreeningLists:
     @property
     def available(self) -> bool:
         return bool(self.index().entries)
+
+    def people(self) -> list[PersonEntry]:
+        """The individuals on the lists, when the consolidated list was read."""
+        self.index()
+        return self._people
 
     def screen(self, name: str, whose: str = "contractor") -> list[Document]:
         """Documents for the list entries this name matches, strongest first.

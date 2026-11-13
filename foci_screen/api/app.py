@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import accounts, aliases, consent, fund_managers, portfolio_mail, screen_times, syscheck
 from .. import alerts as alerts_engine
+from .. import people as people_mod
 from .. import policy as screening
 from .. import portfolio as portfolio_keys
 from .. import scopes as scopes_mod
@@ -2004,12 +2005,14 @@ def _picked_under_name(store: Store, key: str) -> dict | None:
 
 @app.get("/v1/entities/{entity_key}/formd", tags=["fundraising"],
           dependencies=[Depends(visitor_limit("lookups"))])
-def entity_formd(entity_key: str, refresh: bool = Query(False),
+def entity_formd(entity_key: str, request: Request, refresh: bool = Query(False),
+                 authorization: str = Header(default=""), x_api_key: str = Header(default=""),
                  store: Store = Depends(tenant_store)) -> dict:
     """A contractor's Form D fundraising notices, once its SEC record is picked.
 
     Nothing is attributed on a name match: until a person has confirmed which
-    SEC filer the contractor is, this says so and returns no filings.
+    SEC filer the contractor is, this says so and returns no filings. The
+    people the filings name are for signed-in accounts (people.without_names).
     """
     key = entity_key.upper()
     link = store.get_entity_link(key)
@@ -2028,10 +2031,75 @@ def entity_formd(entity_key: str, refresh: bool = Query(False),
     for f in snapshot.get("filings") or []:
         f["url"] = FORMD_READABLE_URL.format(cik=int(cik),
                                              acc=f["accession"].replace("-", ""))
+    changes = store.formd_changes([cik], limit=50)
+    if not _may_see_people(request, authorization, x_api_key):
+        snapshot, changes = people_mod.without_names(snapshot, changes)
     return {"entity_key": key, "linked": True, "cik": cik, "link": link,
-            "snapshot": snapshot, "changes": store.formd_changes([cik], limit=50),
+            "snapshot": snapshot, "changes": changes,
             "links": {"company": EDGAR_COMPANY_URL.format(cik=cik)},
             "refreshed": bool(result), "refresh_detail": result.get("detail")}
+
+
+# ------------------------------------------------- the company's people
+
+PEOPLE_SIGN_IN = ("The people named in a company's filings, and what they are tied to, are "
+                  "shown to signed-in accounts. Sign in, or create an account, to see them.")
+
+
+def _may_see_people(request: Request, authorization: str, x_api_key: str) -> bool:
+    """Signed in, or holding a key the site knows (its owner's): the site's
+    owner asked that only accounts see person-level detail (November 2026)."""
+    if session_user(request) is not None:
+        return True
+    presented = _key_presented(authorization, x_api_key)
+    return bool(presented and auth.resolve_tenant(keymap, presented))
+
+
+@app.get("/v1/entities/{entity_key}/people", tags=["people"])
+def entity_people(entity_key: str, request: Request, authorization: str = Header(default=""),
+                  x_api_key: str = Header(default=""),
+                  store: Store = Depends(tenant_store)) -> dict:
+    """The people the contractor's Form D names — directors, executive officers,
+    promoters — each with their address's tier and what the U.S. lists gave
+    at the last screen: an individual with the same name and country, or the
+    same name only. For signed-in accounts only (people.py says why)."""
+    if not _may_see_people(request, authorization, x_api_key):
+        raise HTTPException(401, PEOPLE_SIGN_IN)
+    key = entity_key.upper()
+    ciks = store.confirmed_ciks([key])
+    if not ciks:
+        return {"entity_key": key, "linked": False, "people": []}
+    cik = next(iter(ciks))
+    snapshot = store.formd_snapshot(cik)
+    matches = store.person_matches(key)
+    found = []
+    for p in people_mod.key_people(snapshot or {}):
+        m = matches.get(p["person_id"]) or {}
+        found.append({**p, "city": people_mod.city_of(p),
+                      "url": (FORMD_READABLE_URL.format(cik=int(cik),
+                                                        acc=p["accession"].replace("-", ""))
+                              if p["accession"] else ""),
+                      "listed": m.get("listed") or [],
+                      "same_name_only": m.get("same_name_only") or [],
+                      "lists_checked_at": m.get("screened_at")})
+    return {"entity_key": key, "linked": True, "cik": cik,
+            "form_d_on_record": bool(snapshot and snapshot.get("filings")),
+            "people": found,
+            "tiers": {"statutory": people_mod.TIER_SAID["statutory"],
+                      "lower": people_mod.TIER_SAID["lower"]}}
+
+
+# ------------------------------------------------- the company's finances
+
+@app.get("/v1/entities/{entity_key}/financials", tags=["financials"])
+def entity_financials(entity_key: str, store: Store = Depends(tenant_store)) -> dict:
+    """The last screen's reading of the contractor's finances (financials.py):
+    figures and ratios from its published statements, or its Form D record,
+    and what they suggest about a need for money. Public figures; an outlook,
+    not a finding; on the site only."""
+    key = entity_key.upper()
+    found = store.financials(key)
+    return {"entity_key": key, "read": bool(found), **(found or {})}
 
 
 # ------------------------------ investment funds named after a contractor

@@ -376,6 +376,28 @@ CREATE TABLE IF NOT EXISTS job_calls (
 -- (api/limits.py). A visitor is a hash of their address, never the address;
 -- "*" is every such visitor together. Rows two days old are pruned as new
 -- ones are written. Site-wide.
+-- What the last screen found for each person a contractor's Form D names
+-- (people.py): list entries with the same name and country, and those with
+-- the same name only. Shown to signed-in accounts alone. Replaced at each
+-- screen; a person is their people.person_id, the name is in the payload.
+CREATE TABLE IF NOT EXISTS person_matches (
+    tenant_id  TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    person_id  TEXT NOT NULL,
+    payload    TEXT NOT NULL,
+    screened_at TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, entity_key, person_id)
+);
+-- The last screen's reading of a contractor's finances (financials.py): the
+-- figures and ratios from its statements, or its Form D record, and what they
+-- suggest about a need for money. Public figures, shown on its page.
+CREATE TABLE IF NOT EXISTS entity_financials (
+    tenant_id  TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    payload    TEXT NOT NULL,
+    computed_at TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, entity_key)
+);
 CREATE TABLE IF NOT EXISTS rate_counts (
     bucket     TEXT NOT NULL,
     visitor    TEXT NOT NULL,
@@ -2807,6 +2829,49 @@ class Store:
     def job_calls(self) -> dict[str, dict]:
         """{job: its last call}, for /health and the system check."""
         return {r["job"]: r for r in self._query("SELECT * FROM job_calls")}
+
+    def save_person_matches(self, entity_key: str, matches: dict[str, dict]) -> None:
+        """{person_id: what the lists gave} for a contractor's people, as this
+        screen found them; what an earlier screen found goes."""
+        now = _now()
+        with self._tx() as c:
+            c.execute("DELETE FROM person_matches WHERE tenant_id=? AND entity_key=?",
+                      (self.tenant_id, entity_key))
+            for person_id, payload in matches.items():
+                c.execute("INSERT INTO person_matches (tenant_id, entity_key, person_id,"
+                          " payload, screened_at) VALUES (?,?,?,?,?)",
+                          (self.tenant_id, entity_key, person_id,
+                           json.dumps(payload, default=str), now))
+
+    def person_matches(self, entity_key: str) -> dict[str, dict]:
+        out = {}
+        for r in self._query("SELECT person_id, payload, screened_at FROM person_matches"
+                             " WHERE tenant_id=? AND entity_key=?",
+                             (self.tenant_id, entity_key)):
+            try:
+                out[r["person_id"]] = {**json.loads(r["payload"]),
+                                       "screened_at": r["screened_at"]}
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def save_financials(self, entity_key: str, payload: dict) -> None:
+        with self._tx() as c:
+            c.execute("INSERT INTO entity_financials (tenant_id, entity_key, payload,"
+                      " computed_at) VALUES (?,?,?,?) ON CONFLICT (tenant_id, entity_key)"
+                      " DO UPDATE SET payload=excluded.payload,"
+                      " computed_at=excluded.computed_at",
+                      (self.tenant_id, entity_key, json.dumps(payload, default=str), _now()))
+
+    def financials(self, entity_key: str) -> dict | None:
+        row = self._one("SELECT payload, computed_at FROM entity_financials WHERE"
+                        " tenant_id=? AND entity_key=?", (self.tenant_id, entity_key))
+        if not row:
+            return None
+        try:
+            return {**json.loads(row["payload"]), "computed_at": row["computed_at"]}
+        except (TypeError, ValueError):
+            return None
 
     def rate_count(self, bucket: str, visitor: str, period: str) -> int:
         row = self._one("SELECT n FROM rate_counts WHERE bucket=? AND visitor=? AND period=?",

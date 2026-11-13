@@ -1806,6 +1806,10 @@ async function viewEntity(key, params) {
 
     ${formdPlaceholder()}
 
+    ${peoplePlaceholder()}
+
+    ${financePlaceholder()}
+
     ${vehiclesPlaceholder()}
 
     ${f ? `<div class="card"><h2>Signals</h2>
@@ -1850,6 +1854,8 @@ async function viewEntity(key, params) {
   // After the page is drawn: a company's first Form D check reads each of its
   // filings from EDGAR, and the rest of the page should not wait for that.
   loadFormD(key, e.name || key);
+  loadPeople(key);
+  loadFinancials(key);
   loadVehicles(key);
 }
 
@@ -1899,6 +1905,10 @@ async function viewUnscreened(key, identity) {
 
     ${formdPlaceholder()}
 
+    ${peoplePlaceholder()}
+
+    ${financePlaceholder()}
+
     ${vehiclesPlaceholder()}
 
     ${inPortfolio ? "" : addToPortfolioButton([key], "Watch this company on your dashboard.")}`;
@@ -1907,6 +1917,8 @@ async function viewUnscreened(key, identity) {
   wireIdentity(view, key);
   wireAddToPortfolio();
   loadFormD(key, name);
+  loadPeople(key);
+  loadFinancials(key);
   loadVehicles(key);
 }
 
@@ -2338,6 +2350,218 @@ function formdPlaceholder() {
     <p class="muted">Checking…</p></div>`;
 }
 
+/* ----------------------------------------------------- the company's finances
+ * The last screen's reading of its statements (or Form D record) for how
+ * likely it is to need money soon (financials.py). A forecast, on the site
+ * only. */
+const FINANCE_TITLE = "The company's finances";
+
+function financePlaceholder() {
+  return `<div class="card" id="finance-card"><h2>${FINANCE_TITLE}</h2>
+    <p class="muted">Checking…</p></div>`;
+}
+
+async function loadFinancials(key) {
+  const card = document.getElementById("finance-card");
+  if (!card) return;
+  let d;
+  try {
+    d = await api(`/v1/entities/${encodeURIComponent(key)}/financials`);
+  } catch (e) {
+    card.innerHTML = `<h2>${FINANCE_TITLE}</h2><p class="muted">${esc(e.message || String(e))}</p>`;
+    return;
+  }
+  card.innerHTML = `<h2>${FINANCE_TITLE}</h2>${financeBody(d)}`;
+}
+
+function times(v) {
+  return v === null || v === undefined ? "—" : `${Number(v).toFixed(1)}x`;
+}
+
+/* money(), with a minus sign: earnings and cash flow can be negative. */
+function signedMoney(v) {
+  return v < 0 ? `−${money(-v)}` : money(v);
+}
+
+function financeRows(r, s) {
+  const rows = [
+    ["Cash and short-term investments", r.cash != null ? signedMoney(r.cash) : "—",
+     "What it holds that is cash, or nearly.", ""],
+    ["Cash runway", r.runway_months != null ? `about ${num(Math.round(r.runway_months))} months`
+       : (r.free_cash_flow != null ? "not burning cash" : "—"),
+     "How long the cash lasts at last year's spending beyond its income.",
+     "Under 12 months: money needed within the year."],
+    ["Current ratio", times(r.current_ratio),
+     "What turns to cash within a year, against what it owes within a year.",
+     "Below 1: relies on new money or credit."],
+    ["Total debt", r.total_debt != null ? signedMoney(r.total_debt) : "—", "Borrowings of every term.", ""],
+    ["EBITDA", r.ebitda != null ? signedMoney(r.ebitda) : "—",
+     "A year's earnings before interest, tax, depreciation and amortisation"
+       + (r.ebitda_without_depreciation ? " (no depreciation reported: operating income)." : "."),
+     ""],
+    ["Debt to EBITDA", r.debt_to_ebitda != null ? times(r.debt_to_ebitda)
+       : (r.total_debt && r.ebitda != null && r.ebitda <= 0 ? "no earnings to set against it" : "—"),
+     "Years of earnings it would take to repay the debt.",
+     "Above 4x heavily borrowed; above 6x distressed."],
+    ["Interest cover", times(r.interest_cover),
+     "Operating earnings (EBIT) against the year's interest.",
+     "Below 3x weak; below 1.5x close to not meeting it."],
+    ["Debt service coverage", times(r.dscr),
+     "EBITDA against the year's interest plus the debt due within a year.",
+     "Lenders usually ask for 1.25x."],
+    ["Debt due within a year", r.debt_due_12m != null ? money(r.debt_due_12m) : "—",
+     "To be repaid or refinanced within twelve months.", "More than its cash: new money needed."],
+    ["Off the balance sheet", r.off_balance_sheet != null ? money(r.off_balance_sheet) : "—",
+     "Guarantees, purchase commitments, letters of credit, supplier finance: owed, but not "
+       + "shown as debt.", ""],
+    ["Convertible debt", r.convertible_debt ? money(r.convertible_debt) : "—",
+     "Loans its lenders can turn into shares.", ""],
+  ];
+  return rows.map(([name, value, what, line]) => `<tr><td>${esc(name)}</td>
+    <td class="num">${esc(value)}</td><td class="muted">${esc(what)}</td>
+    <td class="muted">${esc(line)}</td></tr>`).join("");
+}
+
+function financeBody(d) {
+  if (!d.read) {
+    return `<p class="muted">Not read yet. The screen reads a company's finances when it
+      next screens it: its published statements if it files with the SEC, otherwise its
+      Form D notices.</p>`;
+  }
+  const s = d.statements || {}, fd = d.form_d || {};
+  let body = "";
+  if (s.source === "xbrl" && !s.stale) {
+    body += `<p class="muted" style="font-size:12.5px">From the financial statements
+      ${esc(s.company || "")} files with the SEC: the year to ${esc(s.year_end || "—")}, and
+      the balance sheet at ${esc(s.balance_sheet_date || "—")}.</p>
+      <table><thead><tr><th>Measure</th><th class="num">Figure</th><th>What it is</th>
+        <th>The usual line</th></tr></thead><tbody>${financeRows(s.ratios || {}, s)}</tbody></table>`;
+  } else if (s.source === "xbrl" && s.stale) {
+    body += `<p class="muted">Its latest statements filed with the SEC are from
+      ${esc(s.balance_sheet_date || s.year_end || "long ago")}: too old to judge from.</p>`;
+  }
+  if (fd.source === "form_d" && (s.source !== "xbrl" || s.stale)) {
+    body += `<p class="muted" style="font-size:12.5px">No published financial statements: a
+      private company. From its Form D notices to the SEC:</p>
+      <ul style="margin:0 0 8px;padding-left:20px">
+        <li>${num(fd.raises || 0)} raise${fd.raises === 1 ? "" : "s"} on record,
+          ${money(fd.total_raised || 0)} in all.</li>
+        <li>The latest filed ${esc(fd.latest_filed || "—")}${fd.latest_amount != null
+          ? `: ${money(fd.latest_amount)} raised` : ""}${fd.still_raising && fd.latest_aim
+          ? ` of ${money(fd.latest_aim)} sought, and still raising` : ""}${(fd.latest_securities || []).length
+          ? `, selling ${esc(fd.latest_securities.join(", "))}` : ""}.</li>
+        ${fd.pace_months != null ? `<li>About every ${num(Math.round(fd.pace_months))} months;
+          ${num(Math.round(fd.months_since))} months since the last.</li>` : ""}
+      </ul>`;
+  }
+  if (!body) {
+    body = `<p class="muted">No published financial statements or Form D notices: nothing to
+      read for this company.</p>`;
+  }
+  const found = d.indicators || [];
+  body += found.length
+    ? `<h3 style="margin-top:14px">What this suggests</h3>${found.map((i) => `
+        <div style="margin:8px 0">${sevTag(i.level)} <strong>${esc(i.title)}</strong>
+          <div class="muted" style="font-size:12.5px">${esc(i.summary)}</div></div>`).join("")}`
+    : `<p class="muted">Nothing here suggests the company needs money soon.</p>`;
+  return body + `<p class="muted" style="font-size:12px;margin-top:10px">A forecast, not a
+    finding: a company that needs money soon has fewer choices about where it comes from, and
+    new money is how foreign ownership or influence, and liens on its patents, usually arrive.
+    Kept on the site: none of this goes into a notice or an email. Read
+    ${esc(day(d.computed_at))}.</p>`;
+}
+
+/* ------------------------------------------------------- the company's people
+ * The directors, officers and promoters the contractor's Form D names, with
+ * what was found for each (people.py). Signed-in accounts only: everyone else
+ * sees the flags, which name no one, and an invitation to sign in. */
+const PEOPLE_TITLE = "The company's people";
+
+function peoplePlaceholder() {
+  return `<div class="card" id="people-card"><h2>${PEOPLE_TITLE}</h2>
+    <p class="muted">Checking…</p></div>`;
+}
+
+function maySeePeople() {
+  return !!account || !!(authStatus && authStatus.key_accepted);
+}
+
+async function loadPeople(key) {
+  const card = document.getElementById("people-card");
+  if (!card) return;
+  if (!maySeePeople()) {
+    card.innerHTML = `<h2>${PEOPLE_TITLE}</h2>
+      <p class="muted">The people named in this company's filings, and what they are tied
+      to, are shown to signed-in accounts. Flags about them, which name no one, are with the
+      others on this page.</p>
+      <div class="actions"><button type="button" id="people-sign-in">Sign in</button></div>`;
+    card.querySelector("#people-sign-in").onclick = () => openAccountDialog();
+    return;
+  }
+  let d;
+  try {
+    d = await api(`/v1/entities/${encodeURIComponent(key)}/people`);
+  } catch (e) {
+    card.innerHTML = `<h2>${PEOPLE_TITLE}</h2><p class="muted">${esc(e.message || String(e))}</p>`;
+    return;
+  }
+  card.innerHTML = `<h2>${PEOPLE_TITLE}</h2>${peopleBody(d)}`;
+}
+
+function peopleTie(p) {
+  const out = [];
+  if (p.tier === "statutory") {
+    out.push(`<span class="sev sev-medium">Address in ${esc(p.country)}</span>
+      <span class="muted">a foreign adversary (15 CFR 791.4)</span>`);
+  } else if (p.tier === "lower") {
+    out.push(`<span class="sev sev-low">Address in ${esc(p.country)}</span>
+      <span class="muted">on the watch list</span>`);
+  }
+  for (const m of p.listed || []) {
+    out.push(`<span class="sev sev-high">Same name and country</span> as
+      ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.entry)}</a>`
+              : esc(m.entry)}, on the ${esc(m.list)}${m.programs ? ` (${esc(m.programs)})` : ""}.
+      <span class="muted">${m.dates_of_birth ? `The list gives a date of birth,
+      ${esc(m.dates_of_birth)}, which a Form D does not: confirm it before anything else.`
+      : "Not confirmed: a name and a country are not a person."}</span>`);
+  }
+  for (const m of p.same_name_only || []) {
+    out.push(`<span class="muted">The same name as ${esc(m.entry)}, on the ${esc(m.list)},
+      but the list gives ${m.countries.length ? esc(m.countries.join(", ")) : "no country"}:
+      most likely another person.</span>`);
+  }
+  return out.length ? out.map((x) => `<div>${x}</div>`).join("")
+                    : '<span class="muted">Nothing found</span>';
+}
+
+function peopleBody(d) {
+  if (!d.linked) {
+    return `<p class="muted">Pick the company's SEC record (in ${FORMD_TITLE}, above) to see
+      the people its Form D names.</p>`;
+  }
+  if (!d.form_d_on_record || !(d.people || []).length) {
+    return `<p class="muted">No Form D on record names anyone yet.</p>`;
+  }
+  const checked = (d.people.find((p) => p.lists_checked_at) || {}).lists_checked_at;
+  const rows = d.people.map((p) => `<tr${p.current ? "" : ' class="muted"'}>
+      <td>${esc(p.name)}${p.current ? "" : " (earlier filing)"}</td>
+      <td>${esc(p.role)}</td>
+      <td>${esc(p.place || "—")}</td>
+      <td>${peopleTie(p)}</td>
+      <td>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">Form D
+        ${esc(p.filed)}</a>` : esc(p.filed || "")}</td></tr>`).join("");
+  return `
+    <p class="muted" style="font-size:12.5px">The directors, executive officers and
+    promoters the company's Form D names, each with the address it gives. An address is where
+    a filing says a person can be reached, not their citizenship; nothing here is read from a
+    name, a birthplace or nationality. Names are checked against the individuals on the U.S.
+    sanctions and export lists, and count only with the same country too${checked
+      ? `; last checked ${esc(day(checked))}` : "; not yet checked — they are at the next screen"}.
+    For now none of this goes into a notice or an email.</p>
+    <table><thead><tr><th>Name</th><th>Role</th><th>Address</th><th>Found</th>
+      <th>Source</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 async function loadFormD(key, name, refresh = false) {
   const card = document.getElementById("formd-card");
   if (!card) return;
@@ -2458,6 +2682,13 @@ function formdFilings(d) {
         Showing the latest ${num(filings.length)} of ${num(s.total_filings)}; the rest are on EDGAR.</p>` : ""}`
       : `<p class="muted">This company has not filed a Form D. If it is in a portfolio with
          email alerts, the list will be told when it does.</p>`}
+
+    ${s.names_hidden && latest && latest.people_named ? `<h3 style="margin-top:14px">People
+      named on the latest notice</h3>
+      <p class="muted" style="font-size:12.5px">${num(latest.people_named)}
+      ${latest.people_named === 1 ? "person is" : "people are"} named: the company's
+      directors and top executives, and anyone paid to promote the fundraising. Who they are
+      is shown to signed-in accounts, in ${PEOPLE_TITLE} below.</p>` : ""}
 
     ${people.length ? `<h3 style="margin-top:14px">People named on the latest notice</h3>
       <p class="muted" style="font-size:12.5px">Form D must list the company's directors and

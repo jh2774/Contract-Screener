@@ -74,6 +74,7 @@ class RelatedPerson:
     title: str = ""            # "Chief Executive Officer", when given
     place: str = ""            # "Austin, TEXAS"
     outside_us: bool = False
+    place_code: str = ""       # EDGAR's code ("TX", "F4"); "" where read before it was kept
 
     def key(self) -> str:
         """Who this is, ignoring middle names — filings are not consistent."""
@@ -233,13 +234,15 @@ def parse_form_d(xml: str, *, accession: str = "", form: str = "",
                                     _text(info, "relatedPersonName/lastName")) if x)
         if not name:
             continue
-        place, outside = _place(info.find("relatedPersonAddress"))
+        address = info.find("relatedPersonAddress")
+        place, outside = _place(address)
         filing.related_persons.append(RelatedPerson(
             name=name,
             roles=[(r.text or "").strip() for r in
                    info.findall("relatedPersonRelationshipList/relationship") if r.text],
             title=_text(info, "relationshipClarification"),
-            place=place, outside_us=outside))
+            place=place, outside_us=outside,
+            place_code=_text(address, "stateOrCountry").upper()))
 
     offering = root.find("offeringData")
     if offering is None:

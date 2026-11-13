@@ -23,6 +23,8 @@ from __future__ import annotations
 import html as html_lib
 import re
 
+from ..policy import site_only
+
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 LABEL = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW",
          "info": "INFO"}
@@ -153,7 +155,8 @@ def notice_parts(notice: dict, finding: dict | None, titles: dict[str, str],
     summary (how much was found and how serious, what changed, the awards),
     the action items, then the detail of each finding."""
     company = notice.get("entity_name", "")
-    signals = sorted((finding or {}).get("signals") or [],
+    # Flags that stay on the site (the company's people) are in no email.
+    signals = sorted([s for s in (finding or {}).get("signals") or [] if not site_only(s)],
                      key=lambda s: (rank(s.get("severity", "")), -float(s.get("score") or 0)))
     shown = [s for s in signals if s.get("severity") != "info"] or signals
     # One point per kind of evidence: the same rule finding the same thing in
@@ -247,6 +250,8 @@ def _what_changed(points: list[dict], first_screen: bool) -> str:
 # where the category would say more than the rule found: an 8-K reporting a
 # material agreement is not "IP pledged as collateral", only a reason to look.
 SHORT_LABELS = (
+    ("PERSON-", "the company's people"),
+    ("FIN-", "the company's finances"),
     ("EDGAR-8K", "8-K filings"),
     ("STRUCT-FOREIGN-FUNDING", "foreign funds on an award"),
     ("STRUCT-", "the award record"),

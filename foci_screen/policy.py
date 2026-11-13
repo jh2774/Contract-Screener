@@ -94,6 +94,16 @@ EVENTS: dict[str, Event] = {
 # zero on purpose, so they reach the queue only through an explicit event.
 DEFAULT_NOTICE_CATEGORIES = [c for c in CATEGORIES if c != "DISCLOSURE"]
 
+# Flags that stay on the site: always screened, shown there, and in no notice
+# or email. The company's people (people.py) and the outlook for its finances
+# (financials.py), as the site's owner asked (November 2026), until they have
+# been seen at work for a while. Not settings yet, so not among CATEGORIES.
+SITE_ONLY_CATEGORIES = frozenset({"PEOPLE", "FINANCE"})
+
+
+def site_only(signal) -> bool:
+    return _attr(signal, "category") in SITE_ONLY_CATEGORIES
+
 
 @dataclass
 class ScreeningPolicy:
@@ -238,9 +248,10 @@ def policy_for(store, watchlist_id: str = "") -> ScreeningPolicy:
 # ------------------------------------------------------------------ screening
 
 def filter_signals(signals: list, policy: ScreeningPolicy) -> list:
-    """Evidence in the categories this tenant screens for."""
+    """Evidence in the categories this tenant screens for, and what stays on
+    the site whatever they are (SITE_ONLY_CATEGORIES)."""
     wanted = set(policy.categories)
-    return [s for s in signals if _attr(s, "category") in wanted]
+    return [s for s in signals if _attr(s, "category") in wanted or site_only(s)]
 
 
 def wants_document(doc, policy: ScreeningPolicy) -> bool:
@@ -333,7 +344,9 @@ def decide_notice(severity: str, signals: list, policy: ScreeningPolicy,
 
     Works on Signal objects or on the dicts stored in a finding's payload, so
     the same function drives the live decision and the preview over history.
+    Flags that stay on the site (SITE_ONLY_CATEGORIES) take no part.
     """
+    signals = [s for s in signals if not site_only(s)]
     unseen = [s for s in signals if not _covered(s, already_notified)]
     if not unseen:
         return NoticeDecision(False, "Everything in this finding has already been "
