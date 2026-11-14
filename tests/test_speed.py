@@ -162,3 +162,17 @@ def test_an_agency_page_takes_a_few_statements(site):
     body = c.get("/v1/agencies/Department%20of%20Defense", headers=AUTH).json()
     assert counted["n"] <= 8, counted["n"]
     assert sum(1 for e in body["entities"] if e["severity"] == "medium") == 15
+
+
+def test_a_table_dropped_since_is_made_again_whatever_the_fingerprint(tmp_path):
+    """CI's live-Postgres tests drop every table between tests and leave the
+    bookkeeping; a matching fingerprint alone skipped making them again."""
+    path = str(tmp_path / "s.db")
+    Store(path).close()
+    s = Store(path)
+    with s._tx() as c:
+        c.execute("DROP TABLE runs")
+    s.close()
+    again = Store(path)
+    assert again._query("SELECT COUNT(*) AS n FROM runs") == [{"n": 0}]
+    again.close()

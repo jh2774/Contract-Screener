@@ -33,7 +33,7 @@ def _admin(dsn=None):
 
 def _wipe(dsn):
     with _admin(dsn) as conn:
-        for table in dbcopy.TABLES:
+        for table in (*dbcopy.TABLES, "schema_version"):
             conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 

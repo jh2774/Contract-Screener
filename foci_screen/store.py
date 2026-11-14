@@ -776,6 +776,12 @@ def _like(q: str) -> str:
     return f"%{escaped}%"
 
 
+def _schema_tables() -> list[str]:
+    """Every table SCHEMA creates, by name."""
+    import re
+    return re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA)
+
+
 def schema_fingerprint(pk: str) -> str:
     """What this code's schema is, in a few characters: it changes whenever a
     table, a column addition or an index here does."""
@@ -1015,7 +1021,8 @@ class Store:
                         " fingerprint TEXT NOT NULL, applied_at TEXT NOT NULL)")
             cur.execute("SELECT fingerprint FROM schema_version WHERE id=1")
             row = cur.fetchone()
-            if row and (row["fingerprint"] if isinstance(row, dict) else row[0]) == mark:
+            if (row and (row["fingerprint"] if isinstance(row, dict) else row[0]) == mark
+                    and self._tables_present(cur)):
                 self._conn.commit()
                 return
 
@@ -1037,6 +1044,22 @@ class Store:
                 " ON CONFLICT (id) DO UPDATE SET fingerprint=excluded.fingerprint,"
                 " applied_at=excluded.applied_at"), (mark, _now()))
             self._conn.commit()
+
+    def _tables_present(self, cur) -> bool:
+        """Whether every table in SCHEMA is there, in one query: a fingerprint
+        that matches says the schema was applied, not that nobody has dropped
+        a table since (CI's live-Postgres tests drop them all between tests)."""
+        names = _schema_tables()
+        marks = ",".join("?" * len(names))
+        if self.is_postgres:
+            sql = ("SELECT COUNT(*) AS n FROM information_schema.tables WHERE"
+                   f" table_schema = current_schema() AND table_name IN ({marks})")
+        else:
+            sql = ("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'"
+                   f" AND name IN ({marks})")
+        cur.execute(self._sql(sql), tuple(names))
+        row = cur.fetchone()
+        return int(row["n"] if isinstance(row, dict) else row[0]) == len(names)
 
     def _backfill_bodies(self, cur) -> None:
         """Seed revision storage from the current snapshots on first upgrade.
