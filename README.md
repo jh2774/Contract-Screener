@@ -1529,19 +1529,28 @@ columns are added explicitly.
 
 ## Layout
 
+How the pieces fit, where things live and how to change them:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In brief:
+
 ```
 foci_screen/
-  config.py        credentials, guards, connector availability
-  models.py        Contract, Entity, Document, Change, Signal, Finding
-  httpclient.py    rate limiting, retry, on-disk cache, OS trust store
-  store.py         SQLite snapshots, diffing, findings, notification log
-  pipeline.py      orchestration (injected deps — same code serves an API)
-  cli.py           argparse entry point
-  connectors/      usaspending, fpds, sec_edgar, registries, webwatch, edgar_codes, uspto_dataset, sam_exclusions
-  risk/            lexicon (jurisdictions, terms, clauses), engine (rules, scoring)
-  notify/          render (.eml, text, html), gmail (guarded delivery)
-tests/             45 offline tests
-tools/             positive_control.py
+  web/             the site's page: index.html, app.js, styles.css
+  api/             the HTTP API (app.py: every endpoint), auth, limits, headers
+  pipeline.py      one screen, start to finish
+  connectors/      one module per outside source (USAspending, FPDS, SEC EDGAR, Form ADV,
+                   Form D, sanctions lists, SAM.gov exclusions, USPTO, company websites, ...)
+  risk/            the rules (engine), what each checks (catalogue), re-rating (rescore)
+  people.py        a contractor's people; people_sources.py: FARA, Offshore Leaks, OpenSanctions
+  financials.py    how likely a contractor is to need money soon
+  policy.py        what a workspace screens for and what raises a notice
+  alerts.py        alert emails; notify/: notices, email, bounces
+  accounts.py      sign-in and organisations
+  store.py         every table and query: SQLite locally, Postgres live
+  config.py        every setting; syscheck.py: the system check
+  jobs.py          running a screen; scheduler.py, worker.py: other hosts
+  cli.py           foci-screen commands
+tests/             about 1,300 tests, none reaching the internet
+tools/             positive control, install smoke test, session-log export
 ```
 
 See [ROADMAP.md](ROADMAP.md) for the path to an API, a web application, or a desktop build.
