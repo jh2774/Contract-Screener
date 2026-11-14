@@ -106,7 +106,8 @@ function setBusy(label) {
 }
 
 function showError(err) {
-  view.innerHTML = `<div class="error"><strong>${esc(err.title || "Error")}</strong>
+  if (err && err.navigatedAway) return;       // for a page the reader has left
+  view.innerHTML =`<div class="error"><strong>${esc(err.title || "Error")}</strong>
     <div class="muted" style="margin-top:6px">${esc(err.message || err)}</div></div>`;
 }
 
@@ -613,10 +614,26 @@ try {
  * add — that is what stops it acting on a signed-in person's behalf. */
 const CLIENT_HEADER = { "X-Foci-Client": "web" };
 
-async function api(path) {
+/* Which page the reader is on, counted up by the router at each move. A read
+ * asked for by one page and answered after the reader has moved on would let
+ * that page draw itself over the one they moved to — a slow system check, say,
+ * replacing the screen they opened next. Such an answer is dropped instead:
+ * the request throws `navigatedAway`, which the router and showError ignore.
+ * `background`: a read that is not drawing the page on screen — the notices
+ * badge, type-ahead, "Screen all" carrying on while the reader browses, an
+ * alert list following its portfolio — is never dropped. */
+let routeSeq = 0;
+
+function navigatedAway() {
+  return { navigatedAway: true, title: "", message: "" };
+}
+
+async function api(path, { background = false } = {}) {
+  const seq = routeSeq;
   const res = await fetch(path, {
     headers: { ...CLIENT_HEADER, ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
   });
+  if (!background && seq !== routeSeq) throw navigatedAway();
   if (res.status === 401) {
     throw notSignedIn();
   }
@@ -672,7 +689,11 @@ function runScreenInRequest(started) {
   return apiPost(started.execute, {}).catch(() => null);
 }
 
-async function apiPost(path, body) {
+/* `page`: a read done by POST that draws a page (the portfolio), dropped like
+ * api()'s when the reader has moved on. A change is never dropped: its answer
+ * says whether it was made. */
+async function apiPost(path, body, { page = false } = {}) {
+  const seq = routeSeq;
   const res = await fetch(path, {
     method: "POST",
     headers: {
@@ -682,6 +703,7 @@ async function apiPost(path, body) {
     },
     body: JSON.stringify(body || {}),
   });
+  if (page && seq !== routeSeq) throw navigatedAway();
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
@@ -1725,8 +1747,11 @@ async function viewScreen(runId) {
       <a class="linkish" href="#/">Back to the overview</a></div>` : ""}`;
 
   wireScreenRemove(runId);
-  if (running) screenPollTimer = setTimeout(() => viewScreen(runId), 5000);
-  else if (waiting) screenPollTimer = setTimeout(() => viewScreen(runId), 60000);
+  // Outside the router, so its errors are handled here: one for a page the
+  // reader has since left is dropped like any other (showError).
+  const poll = () => viewScreen(runId).catch(showError);
+  if (running) screenPollTimer = setTimeout(poll, 5000);
+  else if (waiting) screenPollTimer = setTimeout(poll, 60000);
 }
 
 /* Two steps on purpose: the first shows what would go, the second does it.
@@ -3857,7 +3882,8 @@ function wireScreenAll(scopeId) {
         }
         if (r.execute) await apiPost(r.execute, {}).catch(() => null);
         else await waitForRun(r.run_id);
-        const p = (await api(`/v1/scopes/lookup?q=${encodeURIComponent(scopeId)}`)).progress;
+        const p = (await api(`/v1/scopes/lookup?q=${encodeURIComponent(scopeId)}`,
+                             { background: true })).progress;
         const line = `${num(p.contractors - (p.due ?? 0))} of ${num(p.contractors)} up to `
           + `date after batch ${batch}.`;
         if (!p.watch || !p.watch.catching_up || p.due === 0) {
@@ -3879,7 +3905,7 @@ function wireScreenAll(scopeId) {
 async function waitForRun(runId) {
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 5000));
-    const d = await api(`/v1/screens/${encodeURIComponent(runId)}`);
+    const d = await api(`/v1/screens/${encodeURIComponent(runId)}`, { background: true });
     if (!["queued", "running", "scheduled"].includes(d.status)) return d;
   }
 }
@@ -4160,7 +4186,7 @@ async function syncAlertList(newKey) {
   const id = savedAlertListId();
   if (!id || !newKey) return;
   try {
-    const d = await api("/v1/alerts");
+    const d = await api("/v1/alerts", { background: true });
     const list = d.subscriptions.find((s) => s.subscription_id === id);
     if (!list) return;
     // Shown masked to a visitor of a public site, so not sent back: the
@@ -4628,8 +4654,9 @@ async function viewPortfolio(params) {
   setBusy("Opening portfolio…");
   let d;
   try {
-    d = await apiPost("/v1/portfolio", { key, offset: from });
+    d = await apiPost("/v1/portfolio", { key, offset: from }, { page: true });
   } catch (e) {
+    if (e && e.navigatedAway) throw e;
     // A stored key that no longer loads must not trap the page: show the
     // reason and the form, with the key still in the box to be corrected.
     view.innerHTML = portfolioEmpty(key, e.message || String(e), mine);
@@ -5539,6 +5566,7 @@ async function route() {
     clearTimeout(screenPollTimer);
     screenPollTimer = null;
   }
+  routeSeq += 1;          // answers still on their way for the last page are dropped
   const raw = location.hash.replace(/^#/, "") || "/";
   // Split the query off before matching: otherwise `?entity=…` lands inside
   // the last path segment and every key gains a suffix.
@@ -5551,6 +5579,7 @@ async function route() {
       try {
         await handler(...m.slice(1), params);
       } catch (e) {
+        if (e && e.navigatedAway) return;      // the next page is being drawn
         showError(e);
         if (e && e.signIn) openAccountDialog();
       }
@@ -5610,7 +5639,7 @@ async function refreshHealth() {
 async function refreshBadge() {
   const badge = document.getElementById("notice-badge");
   try {
-    const d = await api("/v1/notices?status=pending&limit=200");
+    const d = await api("/v1/notices?status=pending&limit=200", { background: true });
     const n = d.notices.length;
     badge.textContent = n;
     badge.hidden = n === 0;
@@ -5798,7 +5827,7 @@ async function showRecent() {
   const seq = ++suggestSeq;
   if (!recentCache || Date.now() - recentAt > RECENT_MAX_AGE_MS) {
     try {
-      const d = await api("/v1/me/activity");
+      const d = await api("/v1/me/activity", { background: true });
       recentCache = [
         ...d.searches.slice(0, 5).map((s) => ({ kind: "recent", label: s.query, key: s.query })),
         ...d.companies.slice(0, 3).map((c) => ({ kind: "entity", label: c.name, key: c.key,
@@ -5817,7 +5846,7 @@ async function showRecent() {
 async function fetchSuggestions(q) {
   const seq = ++suggestSeq;
   try {
-    const d = await api(`/v1/suggest?q=${encodeURIComponent(q)}`);
+    const d = await api(`/v1/suggest?q=${encodeURIComponent(q)}`, { background: true });
     // A slower earlier request must not overwrite a newer answer.
     if (seq !== suggestSeq) return;
     const local = d.local || [];

@@ -105,12 +105,16 @@ def needs_rehash(stored: str) -> bool:
 
 
 # Checked against when the address is unknown, so a wrong address takes as
-# long as a wrong password.
-_DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+# long as a wrong password. Made when first needed: hashing takes a tenth of
+# a second or more, and every new instance of the site paid it at start-up.
+_dummy_hash = ""
 
 
 def burn_time(password: str) -> None:
-    verify_password(password, _DUMMY_HASH)
+    global _dummy_hash
+    if not _dummy_hash:
+        _dummy_hash = hash_password(secrets.token_urlsafe(16))
+    verify_password(password, _dummy_hash)
 
 
 def new_session_token() -> tuple[str, str]:

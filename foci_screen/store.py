@@ -20,6 +20,7 @@ them. That sharing is the main reason the store is worth centralising at all.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import logging
 import secrets
@@ -775,6 +776,13 @@ def _like(q: str) -> str:
     return f"%{escaped}%"
 
 
+def schema_fingerprint(pk: str) -> str:
+    """What this code's schema is, in a few characters: it changes whenever a
+    table, a column addition or an index here does."""
+    text = SCHEMA.format(pk=pk) + INDEXES + repr(COLUMN_ADDITIONS)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def _statements(ddl: str) -> list[str]:
     """Split DDL into statements, ignoring `--` comments.
 
@@ -990,10 +998,27 @@ class Store:
         return {r[1] for r in cur.fetchall()}
 
     def _migrate(self) -> None:
+        """Bring the database up to this code's schema: create what is
+        missing, add new columns, index.
+
+        The schema applied is remembered as a fingerprint (`schema_version`,
+        a table of its own outside SCHEMA, so `copy-db` neither copies nor
+        counts it). When it matches, nothing is applied: on a hosted database
+        each of the ~100 statements is a round trip, and every new instance
+        of the site paid them before answering its first request."""
         pk = ("BIGSERIAL PRIMARY KEY" if self.is_postgres
               else "INTEGER PRIMARY KEY AUTOINCREMENT")
+        mark = schema_fingerprint(pk)
         with self._lock:
             cur = self._conn.cursor()
+            cur.execute("CREATE TABLE IF NOT EXISTS schema_version (id INTEGER PRIMARY KEY,"
+                        " fingerprint TEXT NOT NULL, applied_at TEXT NOT NULL)")
+            cur.execute("SELECT fingerprint FROM schema_version WHERE id=1")
+            row = cur.fetchone()
+            if row and (row["fingerprint"] if isinstance(row, dict) else row[0]) == mark:
+                self._conn.commit()
+                return
+
             for statement in _statements(SCHEMA.format(pk=pk)):
                 cur.execute(statement)
 
@@ -1007,6 +1032,10 @@ class Store:
                 cur.execute(statement)
 
             self._backfill_bodies(cur)
+            cur.execute(self._sql(
+                "INSERT INTO schema_version (id, fingerprint, applied_at) VALUES (1, ?, ?)"
+                " ON CONFLICT (id) DO UPDATE SET fingerprint=excluded.fingerprint,"
+                " applied_at=excluded.applied_at"), (mark, _now()))
             self._conn.commit()
 
     def _backfill_bodies(self, cur) -> None:
@@ -1822,15 +1851,91 @@ class Store:
         Only confirmed links. A name-similarity match is good enough to narrow
         a search, not to email someone that a company raised money.
         """
+        return {cik: key for key, cik in self.confirmed_cik_by_key(entity_keys).items()}
+
+    def confirmed_cik_by_key(self, entity_keys: list[str]) -> dict[str, str]:
+        """{entity key, upper-cased: its confirmed CIK}, in the order given."""
+        keys = list(dict.fromkeys(k.upper() for k in entity_keys if k))
+        links = {r["entity_key"]: r for r in self._rows_in(
+            "SELECT entity_key, status, cik FROM entity_links WHERE tenant_id=?"
+            " AND entity_key IN ({marks})", keys)}
         out: dict[str, str] = {}
-        for key in dict.fromkeys(k.upper() for k in entity_keys if k):
-            link = self.get_entity_link(key)
+        for key in keys:
+            link = links.get(key)
             if link and link.get("status") == "confirmed" and (link.get("cik") or "").strip():
                 try:
-                    out[str(int(link["cik"]))] = key
+                    out[key] = str(int(link["cik"]))
                 except ValueError:
                     continue
         return out
+
+    # ------------------------------------------- many contractors at once
+    # A page listing contractors asked these one contractor at a time: 400
+    # statements for a portfolio of 40, each a round trip to the database —
+    # a second or more of waiting on a hosted one (November 2026). These ask
+    # for all of them together.
+    def _rows_in(self, sql: str, keys: list, *params) -> list[dict]:
+        """Rows for `sql`, whose `{marks}` takes the keys, after `tenant_id`
+        and before `params`; a few hundred keys a query."""
+        rows: list[dict] = []
+        for part in _chunked(list(keys)):
+            rows += self._query(sql.format(marks=",".join("?" * len(part))),
+                                (self.tenant_id, *part, *params))
+        return rows
+
+    def latest_findings(self, entity_keys: list[str]) -> dict[str, dict]:
+        """{entity key: its latest standing finding, as `search_findings` gives
+        it} for those that have one."""
+        return {r["entity_key"]: _with_id(r) for r in self._rows_in(
+            "SELECT id, entity_key, payload, rules_version FROM findings WHERE id IN"
+            " (SELECT MAX(id) FROM findings WHERE tenant_id=? AND superseded_at IS NULL"
+            " AND entity_key IN ({marks}) GROUP BY entity_key)",
+            list(dict.fromkeys(k for k in entity_keys if k)))}
+
+    def latest_severities(self, entity_keys: list[str]) -> dict[str, dict]:
+        """{entity key: {severity, score, created_at} of its latest standing
+        finding} — `latest_severity` for many, without the payloads."""
+        return {r["entity_key"]: r for r in self._rows_in(
+            "SELECT entity_key, severity, score, created_at FROM findings WHERE id IN"
+            " (SELECT MAX(id) FROM findings WHERE tenant_id=? AND superseded_at IS NULL"
+            " AND entity_key IN ({marks}) GROUP BY entity_key)",
+            list(dict.fromkeys(k for k in entity_keys if k)))}
+
+    def contract_totals_by_entity(self, entity_keys: list[str]) -> dict[str, dict]:
+        """{entity key: {contract_count, obligated, entity_name}} over every
+        award of each, for those with awards."""
+        out = {}
+        for r in self._rows_in(
+                "SELECT entity_key, COUNT(*) AS contract_count,"
+                " COALESCE(SUM(amount), 0) AS obligated, MAX(entity_name) AS entity_name"
+                " FROM contracts WHERE tenant_id=? AND entity_key IN ({marks})"
+                " GROUP BY entity_key", list(dict.fromkeys(k for k in entity_keys if k))):
+            out[r["entity_key"]] = {"contract_count": int(r["contract_count"] or 0),
+                                    "obligated": float(r["obligated"] or 0.0),
+                                    "entity_name": r["entity_name"] or ""}
+        return out
+
+    def resolve_entity_keys(self, keys: list[str]) -> dict[str, str]:
+        """`resolve_entity_key` for many: {what was typed, upper-cased: the key
+        its awards are filed under}."""
+        typed = [k for k in dict.fromkeys((k or "").strip().upper() for k in keys) if k]
+        present = {r["entity_key"] for r in self._rows_in(
+            "SELECT DISTINCT entity_key FROM contracts WHERE tenant_id=?"
+            " AND entity_key IN ({marks})", typed)}
+        names = [k for k in typed if k not in present]
+        by_name: dict[str, set[str]] = {}
+        for r in self._rows_in(
+                "SELECT DISTINCT entity_key, UPPER(entity_name) AS name FROM contracts"
+                " WHERE tenant_id=? AND UPPER(entity_name) IN ({marks})", names):
+            by_name.setdefault(r["name"], set()).add(r["entity_key"])
+        # A name resolves only when exactly one screened contractor carries it.
+        return {k: (next(iter(by_name[k])) if len(by_name.get(k, ())) == 1 else k)
+                for k in typed}
+
+    def vehicle_watches_by_key(self) -> dict[str, dict]:
+        """Every fund watch in the workspace, by its key, in one query."""
+        return {r["entity_key"]: _decode_watch(r) for r in self._query(
+            "SELECT * FROM vehicle_watches WHERE tenant_id=?", (self.tenant_id,))}
 
     # ------------------------------------------- the index of Form D filers
     def add_formd_index(self, rows: list[dict], source: str = "daily") -> int:
@@ -1898,15 +2003,7 @@ class Store:
     def vehicle_watch(self, entity_key: str) -> dict | None:
         row = self._one("SELECT * FROM vehicle_watches WHERE tenant_id=? AND entity_key=?",
                         (self.tenant_id, entity_key.upper()))
-        if not row:
-            return None
-        try:
-            row["unrelated"] = [str(x) for x in json.loads(row["unrelated"] or "[]")]
-        except (ValueError, TypeError):
-            row["unrelated"] = []
-        row["watching"] = bool(row["watching"])
-        row["more_exist"] = bool(row["more_exist"])
-        return row
+        return _decode_watch(row) if row else None
 
     def save_vehicle_watch(self, entity_key: str, *, phrase: str | None = None,
                            watching: bool | None = None, unrelated: list[str] | None = None,
@@ -1946,9 +2043,9 @@ class Store:
 
     def vehicle_watches(self, watching_only: bool = True) -> list[dict]:
         rows = self._query(
-            "SELECT entity_key FROM vehicle_watches WHERE tenant_id=?"
+            "SELECT * FROM vehicle_watches WHERE tenant_id=?"
             + (" AND watching=1" if watching_only else ""), (self.tenant_id,))
-        return [w for w in (self.vehicle_watch(r["entity_key"]) for r in rows) if w]
+        return [_decode_watch(r) for r in rows]
 
     # ---------------------------------------------------------- email alerts
     def alert_subscriptions(self, active_only: bool = False) -> list[dict]:
@@ -2986,6 +3083,13 @@ class Store:
                       " built_at=excluded.built_at, note=excluded.note",
                       (kind, version, payload, now, now, note))
 
+    def touch_reference_data(self, kind: str) -> None:
+        """The stored copy is still current: only when it was checked moves."""
+        now = _now()
+        with self._tx() as c:
+            c.execute("UPDATE reference_data SET built_at=?, tried_at=? WHERE kind=?",
+                      (now, now, kind))
+
     def note_reference_data(self, kind: str, note: str) -> None:
         """Why the last try did not build it; what was built before stays."""
         with self._tx() as c:
@@ -3591,14 +3695,12 @@ class Store:
         params += [limit, offset]
 
         rows = self._query(sql, tuple(params))
+        latest = self.latest_severities([r["entity_key"] for r in rows])
         for r in rows:
-            latest = self._one(
-                "SELECT severity, score, created_at FROM findings WHERE tenant_id=? AND"
-                " entity_key=? AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
-                (self.tenant_id, r["entity_key"]))
-            r["severity"] = latest["severity"] if latest else None
-            r["score"] = latest["score"] if latest else None
-            r["last_screened"] = latest["created_at"] if latest else None
+            found = latest.get(r["entity_key"]) or {}
+            r["severity"] = found.get("severity")
+            r["score"] = found.get("score")
+            r["last_screened"] = found.get("created_at")
         return rows
 
     def entity_names(self, limit: int = 5000) -> list[dict]:
@@ -3694,12 +3796,9 @@ class Store:
             " FROM contracts WHERE tenant_id=? AND (agency=? OR sub_agency=?)"
             " GROUP BY entity_key ORDER BY SUM(amount) DESC, entity_key LIMIT ? OFFSET ?",
             (self.tenant_id, name, name, limit, offset))
+        latest = self.latest_severities([r["entity_key"] for r in rows])
         for r in rows:
-            latest = self._one(
-                "SELECT severity FROM findings WHERE tenant_id=? AND entity_key=?"
-                " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
-                (self.tenant_id, r["entity_key"]))
-            r["severity"] = latest["severity"] if latest else None
+            r["severity"] = (latest.get(r["entity_key"]) or {}).get("severity")
         return rows
 
     def entity_keys_for_agency(self, name: str) -> list[str]:
@@ -3815,6 +3914,25 @@ class _Cursor:
         # Postgres has no lastrowid; nothing downstream uses the value, and
         # findings are addressed by run_id + entity elsewhere.
         return int(getattr(self._cur, "lastrowid", 0) or 0)
+
+
+def _chunked(items: list, size: int = 500):
+    """`items` a few hundred at a time: an IN list of more than 999 values is
+    past SQLite's limit on parameters in older builds."""
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
+
+
+def _decode_watch(row: dict) -> dict:
+    """A vehicle_watches row as the code uses it."""
+    row = dict(row)
+    try:
+        row["unrelated"] = [str(x) for x in json.loads(row["unrelated"] or "[]")]
+    except (ValueError, TypeError):
+        row["unrelated"] = []
+    row["watching"] = bool(row["watching"])
+    row["more_exist"] = bool(row["more_exist"])
+    return row
 
 
 def _with_id(row: dict) -> dict:

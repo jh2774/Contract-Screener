@@ -994,8 +994,10 @@ def my_activity(request: Request) -> dict:
     site = store_for(auth.DEFAULT_TENANT)
     store = store_for(user["tenant_id"])
     companies = []
-    for row in site.activity(user["user_id"], "company", 10):
-        latest = store.latest_severity(row["target"])
+    opened = site.activity(user["user_id"], "company", 10)
+    severities = store.latest_severities([row["target"] for row in opened])
+    for row in opened:
+        latest = severities.get(row["target"]) or {}
         companies.append({"key": row["target"], "name": row["label"], "at": row["at"],
                           "severity": latest.get("severity"),
                           "last_screened": latest.get("created_at")})
@@ -1603,20 +1605,21 @@ def entity_timeline(entity_key: str, limit: int = Query(50, ge=1, le=200),
 # this database happens to know about the companies in it. Nothing here is
 # stored, which is why a key still works after the database has been rebuilt.
 
+def _names_on_awards(store: Store, keys: list[str]) -> dict[str, str]:
+    """{key: the name its awards carry} for the keys that are contractors
+    here, upper-cased; in one query however many."""
+    wanted = [k for k in dict.fromkeys((k or "").strip().upper() for k in keys) if k]
+    return {k: t["entity_name"] for k, t in store.contract_totals_by_entity(wanted).items()
+            if t["entity_name"]}
+
+
 @app.post("/v1/portfolio/key", tags=["portfolio"])
 def mint_portfolio_key(req: PortfolioRequest,
                        store: Store = Depends(tenant_store)) -> dict:
     """Turn a list of companies into one line of text to keep in a file."""
-    names: dict[str, str] = {}
-    for raw in req.companies:
-        key = (raw or "").strip().upper()
-        if not key:
-            continue
-        # Carry the display name into the key so a portfolio still reads as
-        # company names on a deployment that has never screened them.
-        row = store.search_entities(key, limit=1)
-        if row and row[0].get("entity_key", "").upper() == key:
-            names[key] = row[0].get("entity_name") or ""
+    # Carry the display name into the key so a portfolio still reads as
+    # company names on a deployment that has never screened them.
+    names = _names_on_awards(store, req.companies)
 
     built = portfolio_keys.from_entity_keys(req.name, req.companies, names)
     try:
@@ -1654,6 +1657,7 @@ def edit_portfolio(req: PortfolioEdit, store: Store = Depends(tenant_store)) -> 
     names = {c.key: c.name for c in current.companies}
 
     given_names = {(k or "").strip().upper(): v for k, v in req.names.items()}
+    added = []
     for raw in req.add:
         key = (raw or "").strip().upper()
         if not key or key in {k.upper() for k in keys}:
@@ -1661,10 +1665,9 @@ def edit_portfolio(req: PortfolioEdit, store: Store = Depends(tenant_store)) -> 
         keys.append(key)
         if given_names.get(key):
             names[key] = given_names[key].strip()[:200]
-            continue
-        row = store.search_entities(key, limit=1)
-        if row and (row[0].get("entity_key") or "").upper() == key:
-            names[key] = row[0].get("entity_name") or ""
+        else:
+            added.append(key)
+    names.update(_names_on_awards(store, added))
 
     if not keys:
         return {"key": "", "companies": 0,
@@ -1693,6 +1696,19 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
     if loaded.scope:
         return _scope_portfolio(loaded, store, req.offset)
 
+    # What every contractor needs, read for all of them at once: one company
+    # at a time was ten statements each — 400 for a portfolio of 40.
+    contractors = [c.key for c in loaded.companies if not c.key.upper().startswith("CRD:")]
+    page_of = store.resolve_entity_keys(contractors)
+    pages = list(dict.fromkeys(page_of.values()))
+    totals_of = store.contract_totals_by_entity(pages)
+    latest_of = store.latest_findings(pages)
+    cik_of = store.confirmed_cik_by_key([*page_of, *pages])
+    watches = store.vehicle_watches_by_key() if contractors else {}
+    # A watch kept under a name typed before the company was screened, not an
+    # award key: only then is the slower lookup by name needed (watch_key).
+    by_name = set(watches) - set(store.contract_totals_by_entity(list(watches)))
+
     rows: list[dict] = []
     for company in loaded.companies:
         if company.key.upper().startswith("CRD:"):
@@ -1718,18 +1734,20 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
             continue
         # A name typed into the portfolio is looked up under the key its
         # awards were filed as; `page_key` is where its page lives.
-        page_key = store.resolve_entity_key(company.key)
-        totals = store.contract_totals("entity_key", page_key)
-        findings = store.search_findings(entity_key=page_key, limit=1)
-        latest = findings[0] if findings else None
+        typed = company.key.strip().upper()
+        page_key = page_of.get(typed, typed)
+        totals = totals_of.get(page_key) or {"contract_count": 0, "obligated": 0.0}
+        latest = latest_of.get(page_key)
         screened = bool(totals["contract_count"]) or bool(latest)
+        # Funds named after it, as last looked up on its page. The page is at
+        # `page_key`, so that is where a look was recorded — unless it was
+        # looked up by name before it was ever screened.
+        fund_key = (page_key if page_key in watches else
+                    vehicles_engine.watch_key(store, page_key) if by_name else "")
         rows.append({
-            **_latest_raise(store, [company.key, page_key]),
-            # Funds named after it, as last looked up on its page. The page is
-            # at `page_key`, so that is where a look was recorded — unless it
-            # was looked up by name before it was ever screened.
-            "funds": vehicles_engine.summary(
-                store, vehicles_engine.watch_key(store, page_key)),
+            **_raise_on_record(store, cik_of.get(typed) or cik_of.get(page_key)),
+            "funds": (vehicles_engine.summary(store, fund_key)
+                      if fund_key in watches else None),
             "entity_key": company.key,
             "page_key": page_key,
             # The database's name wins when it has one: it is the name the
@@ -1909,9 +1927,13 @@ def _latest_raise(store: Store, entity_keys: list[str]) -> dict:
     Read from what is stored; loading a dashboard never reaches out to EDGAR.
     """
     ciks = store.confirmed_ciks(entity_keys)
-    if not ciks:
+    return _raise_on_record(store, next(iter(ciks)) if ciks else None)
+
+
+def _raise_on_record(store: Store, cik: str | None) -> dict:
+    """`_latest_raise` for a contractor whose confirmed CIK is already known."""
+    if not cik:
         return {"cik": None, "latest_raise": None}
-    cik = next(iter(ciks))
     snap = store.formd_snapshot(cik) or {}
     filings = [f for f in snap.get("filings") or [] if f.get("read_ok", True)]
     newest = filings[0] if filings else None
@@ -3241,8 +3263,7 @@ def officer_profile(email: str,
     # Over every award the officer holds, not the page shown: which of their
     # contractors have findings does not depend on which page is open.
     entity_keys = set(store.entity_keys_where("ko_email", email))
-    findings = [f for k in entity_keys
-                for f in store.search_findings(entity_key=k, limit=1)]
+    findings = list(store.latest_findings(sorted(entity_keys)).values())
     return {
         "officer": {
             "email": email,

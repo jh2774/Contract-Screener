@@ -434,11 +434,12 @@ class OpenSanctionsData:
             return "not due"            # another instance is at it, or tried lately
         try:
             version = self._version()
-            current = store.reference_data(OS_KIND) if version == info.get("version") else None
-            if current and not force:
-                # The same export as last time: only the date it was checked moves.
-                store.save_reference_data(OS_KIND, version, json.dumps(
-                    current["payload"], separators=(",", ":")), note=info.get("note") or "")
+            # The same export as last time: only the date it was checked moves.
+            # Never when a version could not be read ("?"): two unknowns are
+            # not the same export, and the copy would never be refreshed.
+            if (not force and "?" not in version and version == info.get("version")
+                    and info.get("built_at")):
+                store.touch_reference_data(OS_KIND)
                 return "unchanged"
             deadline = time.monotonic() + OS_BUILD_SECONDS
             built = build_opensanctions(

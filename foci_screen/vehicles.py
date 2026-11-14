@@ -315,10 +315,12 @@ def summary(store, entity_key: str) -> dict | None:
     series company is left out: it covers funds that have nothing to do with
     this contractor.
     """
-    page = view(store, entity_key)
-    watch, totals = page["watch"], page["totals"]
+    # Most contractors in a table have no watch: say so before reading the rest.
+    watch = store.vehicle_watch(entity_key)
     if not watch or not watch.get("looked_at"):
         return None
+    page = view(store, entity_key)
+    watch, totals = page["watch"], page["totals"]
     own = [f["reported"][0]["non_us_pct"] for f in page["vehicles"]
            if f["reported"] and f["reported"][0].get("non_us_pct") is not None]
     return {

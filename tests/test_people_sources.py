@@ -253,6 +253,8 @@ def test_the_bulk_files_are_read_once_a_day_and_an_outage_keeps_the_old_copy(tmp
                   " tried_at='2026-01-01T00:00:00Z'")
     files.streamed.clear()
     assert data.refresh(store) == "unchanged" and files.streamed == []
+    assert store.reference_data_info(ps.OS_KIND)["built_at"] > "2026-01-01", "checked now"
+    assert len(store.reference_data(ps.OS_KIND)["payload"]["people"]) == 5
 
     with store._tx() as c:              # a day later again, a new export, and an outage
         c.execute("UPDATE reference_data SET built_at='2026-01-01T00:00:00Z',"
@@ -481,3 +483,19 @@ def test_the_scheduler_loads_them_when_it_has_nothing_to_screen(tmp_path, monkey
     monkeypatch.setenv("FOCI_OPENSANCTIONS", "daily")
     c.post("/v1/schedule/watchlists")
     assert len(asked) == 1
+
+
+def test_an_unreadable_version_is_not_taken_for_the_same_one(tmp_path):
+    """index.json not answering is "?" each time; two unknowns are not the same
+    export, or the copy would never be refreshed while it stays unreadable."""
+    store = Store(str(tmp_path / "os.db"), tenant_id="default")
+    files = OsFiles(version=None)
+    data = ps.OpenSanctionsData(files)
+    assert data.refresh(store) == "built"
+    assert store.reference_data_info(ps.OS_KIND)["version"] == "sanctions:?;peps:?"
+    with store._tx() as c:              # a day later, index.json still not answering
+        c.execute("UPDATE reference_data SET built_at='2026-01-01T00:00:00Z',"
+                  " tried_at='2026-01-01T00:00:00Z'")
+    files.streamed.clear()
+    assert data.refresh(store) == "built" and files.streamed == ["sanctions", "peps"]
+    store.close()
