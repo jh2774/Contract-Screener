@@ -1717,15 +1717,17 @@ async function viewScreen(runId) {
 
     ${Object.keys(stats).length ? `
     <div class="grid cols-4">
-      ${statCard("Awards examined", num(stats.awards_examined))}
-      ${statCard("Contractors", num(stats.entities_screened))}
+      ${statCard(stats.scope ? "New awards read" : "Awards examined",
+                 num(stats.awards_examined ?? stats.awards_indexed ?? 0))}
+      ${statCard(stats.scope ? `Contractors screened, of ${num(stats.contractors ?? 0)}`
+                             : "Contractors", num(stats.entities_screened))}
       ${statCard("Findings", num(stats.findings))}
       ${statCard("Notices pending", num(stats.notices_pending))}
     </div>` : ""}
 
     ${(stats.notes || []).length ? `
     <div class="card">
-      <h2>What the run could not read</h2>
+      <h2>${stats.scope ? "How the watch stands" : "What the run could not read"}</h2>
       <ul class="muted" style="font-size:13px">
         ${stats.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
     </div>` : ""}

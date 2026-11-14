@@ -83,6 +83,11 @@ class ScreenOptions:
     # Seconds this run may take, so a run over a scope stops in time to finish
     # properly. 0: Screener.SCOPE_RUN_SECONDS.
     time_budget: int = 0
+    # A run a person asked for ("Run now" on a watchlist). Over a scope it
+    # screens again those screened longest ago, not only those due, and reads
+    # the latest months of the award record again unless read in the last few
+    # hours. A scheduled run screens only what is due.
+    rescreen_now: bool = False
 
 
 @dataclass
@@ -247,6 +252,7 @@ class Screener:
     SCREEN_MARGIN = 45          # no new contractor with less than this left
     REREAD_MONTHS = 4           # DoD publishes contract actions 90 days late,
     REREAD_DAYS = 7             # so recent months are read again weekly
+    REREAD_NOW_HOURS = 12       # ...or, asked for by a person, if not read today
     RESCREEN_DAYS = 30
     AGENCY_PAGES = 20           # USAspending: an agency's 2,000 largest awards
     PAGES_PER_QUERY = 300       # a guard against a feed that never ends
@@ -274,9 +280,14 @@ class Screener:
         progress(f"  {indexed} award(s) read this run; {left} part(s) still to read.")
 
         stale = scopes_mod.rescreen_before(self.RESCREEN_DAYS)
+        # "Run now" on a scope where every contractor is up to date used to
+        # read nothing, screen nothing and say "0" (November 2026). Asked for
+        # by a person, it screens again those screened longest ago — after
+        # any that are due, which come first in the same order.
+        pick_before = "9999-12-31T00:00:00Z" if opts.rescreen_now else stale
         screened = 0
         for row in self.store.scope_candidates(
-                scope, stale, max(opts.max_entities, self.SCOPE_SCREEN_CAP)):
+                scope, pick_before, max(opts.max_entities, self.SCOPE_SCREEN_CAP)):
             if time.monotonic() > stop_at - self.SCREEN_MARGIN:
                 break
             key = row["entity_key"]
@@ -315,6 +326,8 @@ class Screener:
             "entities_screened": screened, "unscreened": unscreened, "due": due,
             # More to do than one run did: the watch runs again today.
             "backlog": bool(left or unscreened or due)})
+        result.stats["awards_examined"] = indexed       # what the screen's page shows
+        backlog = bool(left or unscreened or due)
         result.notes.append(
             f"{scope.title()}: {summary['contractors']} contractor(s) found so far, "
             f"{summary['screened']} screened"
@@ -322,11 +335,21 @@ class Screener:
             + (f"; {left} part(s) of the award record still to read" if left else "")
             + (f"; {due - unscreened} to screen again under the current rules"
                if due > unscreened else "")
-            + ". Each run screens dozens more.")
+            + (". Each run screens dozens more." if backlog else
+               f". All are up to date: each was screened in the last {self.RESCREEN_DAYS}"
+               f" days, under the current rules."))
         result.notes.extend(self.coverage_notes())
         if owns_run:
             self.store.finish_run(run_id, stats=result.stats)
         return result
+
+    def _reread_before(self, opts: ScreenOptions) -> str:
+        """Recent months of the award record read before this are read again:
+        a week ago, or, on a run a person asked for, a few hours ago."""
+        age = (timedelta(hours=self.REREAD_NOW_HOURS) if opts.rescreen_now
+               else timedelta(days=self.REREAD_DAYS))
+        return (datetime.now(timezone.utc) - age).replace(
+            microsecond=0, tzinfo=None).isoformat() + "Z"
 
     def _index_fpds(self, scope, opts: ScreenOptions, run_id: str, until: float,
                     progress) -> tuple[int, int]:
@@ -334,8 +357,7 @@ class Screener:
         from where the last run stopped. (awards read, parts left unread)."""
         months = scopes_mod.months_back(date.today(), opts.months_back)
         recent = set(months[:self.REREAD_MONTHS])
-        reread_before = (datetime.now(timezone.utc) - timedelta(days=self.REREAD_DAYS)) \
-            .replace(microsecond=0, tzinfo=None).isoformat() + "Z"
+        reread_before = self._reread_before(opts)
         state = {(r["month"], r["query"]): r for r in self.store.scope_index_rows(scope.id)}
         queries = scope.fpds_queries()
         indexed, left = 0, 0
@@ -383,8 +405,7 @@ class Screener:
         """An agency's largest awards in the window, 100 a page, up to
         AGENCY_PAGES; read again from the first page a week after finishing."""
         agency, sub = (scope.values + ("",))[:2]
-        reread_before = (datetime.now(timezone.utc) - timedelta(days=self.REREAD_DAYS)) \
-            .replace(microsecond=0, tzinfo=None).isoformat() + "Z"
+        reread_before = self._reread_before(opts)
         rows = self.store.scope_index_rows(scope.id)
         row = rows[0] if rows else None
         if row and row["done"]:

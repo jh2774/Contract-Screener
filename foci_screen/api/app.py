@@ -3674,7 +3674,10 @@ def run_watchlist(watchlist_id: str, request: Request,
     rows = [w for w in store.list_watchlists() if w["watchlist_id"] == watchlist_id]
     if not rows:
         raise HTTPException(404, "No such watchlist.")
-    options = {**_json(rows[0]["params"]), "watchlist_id": watchlist_id}
+    # Asked for by a person: over a whole office, screen again those screened
+    # longest ago even when none is due (ScreenOptions.rescreen_now).
+    options = {**_json(rows[0]["params"]), "watchlist_id": watchlist_id,
+               "rescreen_now": True}
     later = _run_later(request, first=not rows[0].get("last_run_at"))
     run_id = store.start_run(options.get("agency", ""), options,
                              status="scheduled" if later else "queued")

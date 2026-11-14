@@ -374,3 +374,88 @@ def test_the_search_box_offers_the_office(site, monkeypatch):
     monkeypatch.setattr(app_module, "_remote_suggestions", lambda q: [])
     first = c.get("/v1/suggest?q=afwer").json()["local"][0]
     assert (first["kind"], first["label"], first["key"]) == ("scope", "AFWERX", AFWERX.id)
+
+
+# ------------------------------------------- "Run now" when nothing is due
+
+def test_run_now_screens_again_those_screened_longest_ago(tmp_path):
+    """Every contractor screened within the month: a scheduled run has nothing
+    to do. "Run now" did nothing either and said 0 (November 2026); asked for
+    by a person, it screens again those screened longest ago."""
+    import dataclasses
+
+    from foci_screen.pipeline import ScreenOptions
+    pages = {("FA8649", 0): [award("A1", "ACME", "UEI1", amount=900.0),
+                             award("A2", "BETA", "UEI2", amount=500.0)]}
+    screener, store, asked = scope_screener(tmp_path, pages)
+    opts = ScreenOptions(scope=AFWERX.id, months_back=1, max_entities=10, time_budget=600)
+    screener.run(opts)
+    assert sorted(asked) == ["UEI1", "UEI2"]
+
+    asked.clear()
+    scheduled = screener.run(opts)
+    assert asked == [] and scheduled.stats["entities_screened"] == 0
+    assert any("All are up to date" in n for n in scheduled.notes)
+    assert scheduled.stats["awards_examined"] == 0, "the screen's page shows it"
+
+    with store._tx() as c:          # BETA was screened before ACME
+        c.execute("UPDATE entity_screens SET screened_at='2026-11-01T00:00:00Z'"
+                  " WHERE entity_key='UEI2'")
+    now = screener.run(dataclasses.replace(opts, rescreen_now=True))
+    assert asked == ["UEI2", "UEI1"], "longest ago first"
+    assert now.stats["entities_screened"] == 2
+    assert now.stats["backlog"] is False, "nothing was due: the schedule need not hurry"
+    store.close()
+
+
+def test_run_now_reads_the_latest_awards_again_unless_read_today(tmp_path):
+    import dataclasses
+
+    from foci_screen.pipeline import ScreenOptions
+    pages = {("FA8649", 0): [award("A1", "ACME", "UEI1")]}
+    screener, store, _asked = scope_screener(tmp_path, pages)
+    asked_fpds = []
+    search = screener.fpds.search_page
+    screener.fpds.search_page = lambda q, start=0: asked_fpds.append(q) or search(q, start)
+    opts = ScreenOptions(scope="offices:FA8649", months_back=1, time_budget=600)
+    screener.run(opts)
+    asked_fpds.clear()
+
+    screener.run(dataclasses.replace(opts, rescreen_now=True))
+    assert asked_fpds == [], "read an hour ago: not again"
+
+    with store._tx() as c:
+        c.execute("UPDATE scope_index SET fetched_at='2026-01-01T00:00:00Z'")
+    screener.run(opts)
+    assert len(asked_fpds) == 1, "a scheduled run reads a month older than a week again"
+    asked_fpds.clear()
+    with store._tx() as c:
+        c.execute("UPDATE scope_index SET fetched_at=?", (_hours_ago(13),))
+    screener.run(opts)
+    assert asked_fpds == [], "a scheduled run leaves one read 13 hours ago"
+    screener.run(dataclasses.replace(opts, rescreen_now=True))
+    assert len(asked_fpds) == 1, "asked for by a person, it reads it again"
+    store.close()
+
+
+def _hours_ago(hours):
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).replace(
+        microsecond=0, tzinfo=None).isoformat() + "Z"
+
+
+def test_run_now_on_a_watchlist_is_marked_as_asked_for_by_a_person(site, monkeypatch):
+    c, app_module, started = site()
+    store = app_module.store_for("default")
+    wid = store.create_watchlist("AFWERX", {"scope": AFWERX.id, "agency": "AFWERX"})
+    r = c.post(f"/v1/watchlists/{wid}/run", headers={"Authorization": "Bearer admin-key"})
+    assert r.status_code == 202
+    assert started[-1]["rescreen_now"] is True and started[-1]["watchlist_id"] == wid
+    store.finish_run(r.json()["run_id"])      # done; the schedule's own run next
+    store.set_watchlist_backlog(wid, True)
+    monkeypatch.setattr(app_module, "CATCH_UP_MINUTES", -1)      # due again at once
+    before = len(started)
+    assert TestClient(app_module.app).post(
+        "/v1/schedule/watchlists").json()["status"] == "queued"
+    assert len(started) == before + 1
+    assert "rescreen_now" not in started[-1], "the schedule screens only what is due"
