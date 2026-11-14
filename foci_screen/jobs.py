@@ -79,6 +79,20 @@ def time_limit_note(seconds: int) -> str:
             f"fewer contractors at a time to finish within the limit.")
 
 
+# Where a screen run in this process gets its Store. The web app shares its
+# own (api.app.store_for), so a screen run inside a request or a thread takes
+# no database connection of its own; a worker on its own opens one.
+_store_provider = None
+_shared_dsn = ""
+
+
+def share_stores(provider, dsn: str) -> None:
+    """Have screens in this process against the database `dsn` use
+    `provider(tenant_id)` for their Store."""
+    global _store_provider, _shared_dsn
+    _store_provider, _shared_dsn = provider, dsn
+
+
 def run_screen_job(tenant_id: str, run_id: str, options: dict,
                    limit_seconds: int = 0) -> dict:
     """Execute one screen. Called by an RQ worker, a local thread, or the
@@ -86,7 +100,8 @@ def run_screen_job(tenant_id: str, run_id: str, options: dict,
     import time
 
     cfg = get_config()
-    store = Store(cfg.dsn, tenant_id=tenant_id)
+    shared = _store_provider is not None and _shared_dsn == cfg.dsn
+    store = _store_provider(tenant_id) if shared else Store(cfg.dsn, tenant_id=tenant_id)
     screener, browser = build_screener(cfg, store)
     deadline = time.monotonic() + limit_seconds if limit_seconds else None
 
@@ -136,7 +151,8 @@ def run_screen_job(tenant_id: str, run_id: str, options: dict,
         raise
     finally:
         browser.close()
-        store.close()
+        if not shared:
+            store.close()
 
 
 def raise_notices(store: Store, findings, run_id: str,

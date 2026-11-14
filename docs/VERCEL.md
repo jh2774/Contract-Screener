@@ -562,6 +562,12 @@ These are already in the code; this section explains what you will see.
   at once, prepared statements, and the schema setting. So the site uses the pooler's
   **session mode** (port 5432), whichever of Supabase's addresses it was given. An address
   set by hand as `DATABASE_URL` takes precedence and gets the same correction.
+* **One database connection per instance.** Session mode allows 15 connections in all
+  (Supabase → Database → Connection pooling, "Pool Size"), and Vercel may run several
+  copies of the site at once. Each copy keeps one connection for every workspace and every
+  screen it runs; when the pool is full for a moment, it waits up to about four seconds for
+  a connection instead of failing. A site with many visitors at once can raise the pool size
+  there.
 * **Its own schema.** On Supabase every table goes in the schema `foci` rather than `public`,
   so Supabase's Data API does not publish them. `FOCI_DB_SCHEMA` chooses another; an empty
   value means `public`.

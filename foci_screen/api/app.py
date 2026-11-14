@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import accounts, aliases, consent, fund_managers, portfolio_mail, screen_times, syscheck
 from .. import alerts as alerts_engine
+from .. import jobs as jobs_module
 from .. import people as people_mod
 from .. import policy as screening
 from .. import portfolio as portfolio_keys
@@ -274,10 +275,20 @@ _stores_lock = threading.Lock()
 
 
 def store_for(tenant: str) -> Store:
+    """Each workspace's Store, all over one database connection a process
+    (Store.for_tenant): a pooled database counts connections, and one per
+    workspace per instance ran Supabase's pool of 15 out (November 2026)."""
     with _stores_lock:
         if tenant not in _stores:
-            _stores[tenant] = Store(cfg.dsn, tenant_id=tenant)
+            first = next(iter(_stores.values()), None)
+            _stores[tenant] = (first.for_tenant(tenant) if first is not None
+                               else Store(cfg.dsn, tenant_id=tenant))
         return _stores[tenant]
+
+
+# Screens run in this process — inside a request, or on a thread — use these
+# Stores too, rather than a connection each.
+jobs_module.share_stores(store_for, cfg.dsn)
 
 
 def tenant_store(tenant: str = Depends(require_tenant)) -> Store:

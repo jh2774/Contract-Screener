@@ -201,6 +201,83 @@ def test_sqlite_needs_no_database_lock(tmp_path):
     store.close()
 
 
+# ------------------------------------------- a pooled database's connections
+
+def test_every_workspace_shares_one_connection(monkeypatch):
+    """Supabase's session pooler allows 15 connections in all. One per
+    workspace, in each of the site's instances, ran it out and every request
+    that could not get one failed with a 500 (November 2026)."""
+    store, made = postgres_store(monkeypatch)
+    other = store.for_tenant("acme")
+    assert other.tenant_id == "acme" and store.tenant_id == "default"
+    assert other._query("SELECT 1") == [{"n": "conn1"}] and len(made) == 1
+
+    made[0].dead = True                         # replaced once, for both
+    store._last_used -= Store.IDLE_CHECK_SECONDS + 1
+    assert other._query("SELECT 1") == [{"n": "conn2"}]
+    assert store._query("SELECT 1") == [{"n": "conn2"}] and len(made) == 2
+
+    other.close()
+    assert not made[1].closed, "still in use by the other workspace"
+    store.close()
+    assert made[1].closed
+
+
+def test_a_full_pool_is_waited_for_not_failed(monkeypatch):
+    import sys
+    import types
+
+    from foci_screen import store as store_mod
+
+    class OperationalError(Exception):
+        pass
+
+    tries, waits = [], []
+
+    def connect(url, **kw):
+        tries.append(url)
+        if len(tries) < 3:
+            raise OperationalError("FATAL: (EMAXCONNSESSION) max clients reached in session "
+                                   "mode - max clients are limited to pool_size: 15")
+        return FakeConnection("conn")
+
+    fake = types.ModuleType("psycopg")
+    fake.connect, fake.OperationalError = connect, OperationalError
+    fake.InterfaceError = OperationalError
+    rows, sql = types.ModuleType("psycopg.rows"), types.ModuleType("psycopg.sql")
+    rows.dict_row, sql.SQL, sql.Identifier = object(), str, str
+    fake.rows, fake.sql = rows, sql
+    for name, module in (("psycopg", fake), ("psycopg.rows", rows), ("psycopg.sql", sql)):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(store_mod.time, "sleep", waits.append)
+
+    conn = store_mod.open_connection("postgresql://u:p@db.example/foci")
+    assert conn.name == "conn" and len(tries) == 3
+    assert waits == list(store_mod.POOL_FULL_WAITS[:2])
+
+    tries.clear()
+
+    def refused(url, **kw):
+        tries.append(url)
+        raise OperationalError("password authentication failed")
+    fake.connect = refused
+    with pytest.raises(OperationalError, match="password"):
+        store_mod.open_connection("postgresql://u:p@db.example/foci")
+    assert len(tries) == 1, "only a full pool is waited for"
+
+
+def test_the_site_and_its_screens_use_one_connection_a_process(clean_env, tmp_path):
+    for k, v in {"FOCI_DB": str(tmp_path / "s.db"), "FOCI_CACHE": str(tmp_path / "c"),
+                 "FOCI_OUT": str(tmp_path / "o"), "FOCI_PUBLIC": "true"}.items():
+        clean_env.setenv(k, v)
+    from foci_screen.api import app as app_module
+    importlib.reload(app_module)
+    one, two = app_module.store_for("default"), app_module.store_for("acme")
+    assert one._link is two._link and two.tenant_id == "acme"
+    assert jobs._store_provider is app_module.store_for
+    assert jobs._shared_dsn == app_module.cfg.dsn, "only for the site's own database"
+
+
 # --------------------------------------------------- memory used as a disk
 
 class CacheCfg:

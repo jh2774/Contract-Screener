@@ -802,8 +802,16 @@ def open_connection(dsn: str):
         from .dburl import schema_for
 
         # Render hands out postgres:// ; psycopg wants postgresql://
-        conn = psycopg.connect(dsn.replace("postgres://", "postgresql://", 1),
-                               row_factory=dict_row, autocommit=False)
+        url = dsn.replace("postgres://", "postgresql://", 1)
+        for wait in (*POOL_FULL_WAITS, None):
+            try:
+                conn = psycopg.connect(url, row_factory=dict_row, autocommit=False)
+                break
+            except psycopg.OperationalError as exc:
+                if wait is None or not _pool_full(exc):
+                    raise
+                log.warning("the database's pool is full; trying again in %.2fs", wait)
+                time.sleep(wait)
         schema = schema_for(dsn)
         if schema:
             # Every table, index and query here is unqualified, so naming the
@@ -821,6 +829,31 @@ def open_connection(dsn: str):
     conn = sqlite3.connect(dsn, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+class _Link:
+    """One database connection and what goes with it: the lock every statement
+    takes, how deep its holder is in a transaction, when it was last used, and
+    how many Stores use it (Store.for_tenant)."""
+
+    def __init__(self, conn) -> None:
+        self.conn = conn
+        self.lock = threading.RLock()
+        self.depth = 0
+        self.last_used = time.monotonic()
+        self.users = 1
+
+
+# A pooler that is full says so; wait a moment for a connection to come free
+# rather than fail the request. Most requests take well under a second, so a
+# burst of them — a page asks for several things at once — clears quickly.
+POOL_FULL_WAITS = (0.25, 0.5, 1.0, 2.0)
+
+
+def _pool_full(exc: Exception) -> bool:
+    text = str(exc)
+    return ("EMAXCONN" in text or "max clients reached" in text
+            or "too many clients" in text or "remaining connection slots" in text)
 
 
 def _connection_lost(exc: Exception) -> bool:
@@ -856,11 +889,56 @@ class Store:
         self.path = path
         self.tenant_id = tenant_id or DEFAULT_TENANT
         self.is_postgres = _is_postgres(path)
-        self._lock = threading.RLock()
-        self._depth = 0                     # open `_tx` blocks on this thread's lock
-        self._conn = self._connect()
-        self._last_used = time.monotonic()
+        self._link = _Link(self._connect())
         self._migrate()
+
+    def for_tenant(self, tenant_id: str) -> Store:
+        """Another workspace's Store over this one's connection.
+
+        A pooled database counts connections, not workspaces: Supabase's
+        session pooler allows 15 in all, and a Store per workspace, each with
+        its own connection, in each of the site's instances ran it out — every
+        request that could not get one failed with a 500 (November 2026). The
+        web app keeps one connection per process this way. The schema is not
+        applied again; it is the same database."""
+        with self._lock:
+            other = object.__new__(Store)
+            other.path, other.is_postgres = self.path, self.is_postgres
+            other.tenant_id = tenant_id or DEFAULT_TENANT
+            other._link = self._link
+            self._link.users += 1
+        return other
+
+    # The connection and what goes with it live on the link, which Stores made
+    # by `for_tenant` share. Read and written here as they always were.
+    @property
+    def _conn(self):
+        return self._link.conn
+
+    @_conn.setter
+    def _conn(self, conn) -> None:
+        self._link.conn = conn
+
+    @property
+    def _lock(self) -> threading.RLock:
+        return self._link.lock
+
+    @property
+    def _depth(self) -> int:
+        """Open `_tx` blocks held by the thread that has the lock."""
+        return self._link.depth
+
+    @_depth.setter
+    def _depth(self, depth: int) -> None:
+        self._link.depth = depth
+
+    @property
+    def _last_used(self) -> float:
+        return self._link.last_used
+
+    @_last_used.setter
+    def _last_used(self, when: float) -> None:
+        self._link.last_used = when
 
     # ------------------------------------------------------------- dialect
     def _connect(self):
@@ -952,8 +1030,11 @@ class Store:
             " ON CONFLICT (sha256) DO NOTHING")
 
     def close(self) -> None:
+        """Let go of the connection; it closes when no Store shares it."""
         with self._lock:
-            self._conn.close()
+            self._link.users -= 1
+            if self._link.users == 0:
+                self._conn.close()
 
     # ------------------------------------------------------------ plumbing
     @contextmanager
