@@ -1037,6 +1037,13 @@ class Screener:
             gone = self.store.supersede_findings(entity.key())
             if gone:
                 progress(f"  {gone} earlier finding(s) no longer stand.")
+                # Nor does a notice drafted from them and not yet decided:
+                # left pending, it stayed in the queue to be approved and sent.
+                if hasattr(self.store, "withdraw_pending_notices"):
+                    withdrawn = self.store.withdraw_pending_notices(
+                        entity.key(), CLEAN_SCREEN_NOTE)
+                    if withdrawn:
+                        progress(f"  {withdrawn} undecided notice(s) withdrawn.")
 
         order = ["info", "low", "medium", "high", "critical"]
         if order.index(finding.severity) < order.index(opts.min_severity):
@@ -1065,6 +1072,13 @@ def _plain(name: str) -> str:
     a registrant's title is the awardee's own name."""
     from .connectors.screening_lists import tokens
     return " ".join(tokens(name))
+
+
+# On an undecided notice whose finding no longer stands (Store
+# .withdraw_pending_notices, and the scheduler's housekeeping in api/app.py).
+CLEAN_SCREEN_NOTE = ("Withdrawn: the finding this was drafted from no longer stands. A later "
+                     "screen of this contractor read every source and found nothing, or the "
+                     "rules now do not raise it. Nothing was sent.")
 
 
 def _unread(coverage: dict[str, str]) -> list[str]:

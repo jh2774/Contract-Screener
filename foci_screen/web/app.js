@@ -203,10 +203,7 @@ async function postAccount(path, body, key = "") {
     body: JSON.stringify(body || {}),
   });
   if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try { detail = (await res.json()).detail || detail; } catch { /* not JSON */ }
-    if (Array.isArray(detail)) detail = "Check the email address and password.";
-    throw { message: detail };
+    throw { message: await failureText(res) };
   }
   return res.status === 204 ? null : res.json();
 }
@@ -663,21 +660,41 @@ async function api(path, { background = false } = {}) {
   if (res.status === 503) {
     // The server's detail names the variable and how to set it; repeating a
     // vaguer version here just hides the fix.
-    let detail = "The server is refusing authenticated requests.";
-    try {
-      detail = (await res.json()).detail || detail;
-    } catch { /* not JSON */ }
-    throw { title: "API is closed", message: detail };
+    throw { title: "API is closed",
+            message: await failureText(res, "The server is refusing authenticated requests.") };
   }
   if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      detail = (await res.json()).detail || detail;
-    } catch { /* not JSON */ }
     // `status` so a caller can tell "nothing here" from "something broke".
-    throw { title: "Request failed", message: detail, status: res.status };
+    throw { title: "Request failed", message: await failureText(res), status: res.status };
   }
   return res.json();
+}
+
+/* Why the server refused, in its words. A request it cannot accept (422) is
+ * answered with a list of what is wrong with it, a message each — "Give the
+ * address to send the notice to." — which, shown as it came, read "[object
+ * Object]" (November 2026). */
+async function failureText(res, fallback = `HTTP ${res.status}`) {
+  let detail;
+  try {
+    detail = (await res.json()).detail;
+  } catch {
+    return fallback;                      // not JSON
+  }
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const said = detail.map((d) => {
+      const msg = String((d && d.msg) || "").replace(/^Value error, /, "");
+      // A field's own limit names the field; a check on the whole request
+      // says what it means itself.
+      const field = d && Array.isArray(d.loc) && d.loc.length > 1 ? d.loc[d.loc.length - 1] : "";
+      return msg && field && !/^Value error, /.test(d.msg || "")
+        ? `${msg} (${String(field).replace(/_/g, " ")})` : msg;
+    }).filter(Boolean);
+    if (said.length) return said.join(" ");
+  }
+  if (detail && typeof detail.message === "string") return detail.message;
+  return fallback;
 }
 
 /* PUT and DELETE, which the rule settings need. Shares apiPost's error shape so
@@ -693,11 +710,7 @@ async function apiSend(method, path, body) {
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      detail = (await res.json()).detail || detail;
-    } catch { /* not JSON */ }
-    throw { title: "Request failed", message: detail };
+    throw { title: "Request failed", message: await failureText(res) };
   }
   return res.status === 204 ? null : res.json();
 }
@@ -728,11 +741,7 @@ async function apiPost(path, body, { page = false } = {}) {
   });
   if (page && seq !== routeSeq) throw navigatedAway();
   if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      detail = (await res.json()).detail || detail;
-    } catch { /* not JSON */ }
-    throw { title: "Request failed", message: detail };
+    throw { title: "Request failed", message: await failureText(res) };
   }
   return res.json();
 }
@@ -3550,7 +3559,9 @@ async function viewNotices() {
       const box = sendPanel.querySelector(".panel-error");
       sc.disabled = true;
       try {
-        await apiPost(`/v1/notices/${encodeURIComponent(id)}/deliver`, readSendChoice(sendPanel));
+        const choice = readSendChoice(sendPanel);
+        await apiPost(`/v1/notices/${encodeURIComponent(id)}/deliver`, choice);
+        rememberCopyTo(choice);
         route();
       } catch (e) {
         box.innerHTML = `<strong>${esc(e.title)}</strong>
@@ -3632,7 +3643,10 @@ function noticeDelivery(n) {
 const NOTICE_COPY_STORAGE = "foci.noticecopy";
 
 function rememberedCopyTo() {
-  try { return localStorage.getItem(NOTICE_COPY_STORAGE) || ""; } catch { return ""; }
+  let kept = "";
+  try { kept = localStorage.getItem(NOTICE_COPY_STORAGE) || ""; } catch { return ""; }
+  // One kept before only sent ones were: if it is no address, it is not offered.
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(kept) ? kept : "";
 }
 
 /* Who a notice goes to: the officer named on it, an address you choose, both,
@@ -3684,10 +3698,15 @@ function readSendChoice(box) {
   const send_to = picked ? picked.value : "none";
   const copy_to = ["copy", "both"].includes(send_to)
     ? box.querySelector(".copy-to").value.trim() : "";
-  if (copy_to) {
-    try { localStorage.setItem(NOTICE_COPY_STORAGE, copy_to); } catch { /* not kept */ }
-  }
   return { send_to, copy_to };
+}
+
+/* The address a notice went to, offered next time. Only once the site has
+ * sent to it: kept as typed, a mistyped one came back on every notice after
+ * and was refused each time. */
+function rememberCopyTo(choice) {
+  if (!choice || !choice.copy_to) return;
+  try { localStorage.setItem(NOTICE_COPY_STORAGE, choice.copy_to); } catch { /* not kept */ }
 }
 
 function plainDiff(lines) {
@@ -3703,6 +3722,7 @@ async function decide(id, action, note, bodyText, sendTo) {
   if (bodyText) payload.body_text = bodyText;
   try {
     await apiPost(`/v1/notices/${encodeURIComponent(id)}/${action}`, payload);
+    rememberCopyTo(sendTo);
     route();
     return null;
   } catch (e) {
@@ -3838,8 +3858,14 @@ function scopeProgressCard(d) {
     <p class="muted" style="font-size:12.5px;margin-top:10px">${watch
       ? `${watch.catching_up ? "Still catching up: its watch runs at each screening time, "
                                + "reading awards and screening dozens of contractors each run."
-                             : "Caught up: its watch runs once a day for new awards and "
-                               + "contractors, and screens each again every month."}
+          // Up to date at its last run, and due again since: a month has
+          // passed for some, or the screening rules changed for all. It said
+          // "Caught up" beside "Screen all 523 now" (November 2026).
+          : s.due > 0 ? `${num(s.due)} ${s.due === 1 ? "is" : "are"} due a screen again: the `
+                        + "screening rules have changed since, or a month has passed. Its "
+                        + "watch starts on them at its next run, dozens each run."
+                      : "Caught up: its watch runs once a day for new awards and "
+                        + "contractors, and screens each again every month."}
          ${s.screening && s.screening.next ? `Screens run at ${esc(s.screening.times)}; the
            next is at ${esc(s.screening.next)}.` : ""}
          ${watch.last_run_id ? `<a href="#/screens/${encodeURIComponent(watch.last_run_id)}">Its

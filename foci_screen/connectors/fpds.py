@@ -168,7 +168,11 @@ def _pretty_name(email: str) -> str:
     broken tool. Dropped for display; the address itself is untouched.
     """
     local = email.split("@")[0]
-    parts = [p for p in local.split(".") if p and not re.fullmatch(r"[A-Z]\d{4,}", p)]
+    # The office's code is not part of the name: N00019, and the Air Force's
+    # two letters, in either case — "kyle.roe.10.fa8649@us.af.mil" read "Kyle
+    # Roe Fa", and a notice greeted its officer so (November 2026).
+    parts = [p for p in local.split(".")
+             if p and not re.fullmatch(r"[A-Za-z]{1,2}\d{4,}", p)]
     parts = [p for p in parts if not re.fullmatch(r"\d+", p)]
     parts = [re.sub(r"\d+$", "", p) or p for p in parts]
     parts = [p for p in parts if p.lower() not in {"civ", "mil", "ctr"}]

@@ -1572,6 +1572,34 @@ class Store:
                       " AND status='pending'", (_now(), note, tenant_id, notice_id))
             return c.rowcount() == 1
 
+    def withdraw_pending_notices(self, entity_key: str, note: str) -> int:
+        """Set aside every undecided notice about a contractor, when a screen
+        that read every source found nothing and its findings no longer stand
+        (`supersede_findings`). Left pending, a draft about a flag since gone
+        sat in the queue to be approved and sent (November 2026). A decision
+        already made is not touched."""
+        with self._tx() as c:
+            c.execute("UPDATE notices SET status='withdrawn', decided_by='system',"
+                      " decided_at=?, decision_note=? WHERE tenant_id=? AND entity_key=?"
+                      " AND status='pending'", (_now(), note, self.tenant_id, entity_key))
+            return c.rowcount()
+
+    def notices_left_behind(self, limit: int = 200) -> list[dict]:
+        """Undecided notices, in every workspace, whose finding no longer
+        stands: the finding of the notice's own run and contractor is on
+        record and superseded. For the scheduler's housekeeping
+        (`withdraw_notice`), which clears those left before a clean screen
+        withdrew its contractor's notices itself. A notice with no finding on
+        record is left alone: nothing says its basis has gone."""
+        mine = "f.tenant_id=n.tenant_id AND f.entity_key=n.entity_key AND f.run_id=n.run_id"
+        return self._query(
+            f"SELECT n.tenant_id, n.notice_id, n.entity_key FROM notices n"
+            f" WHERE n.status='pending'"
+            f" AND EXISTS (SELECT 1 FROM findings f WHERE {mine}"
+            f" AND f.superseded_at IS NOT NULL)"
+            f" AND NOT EXISTS (SELECT 1 FROM findings f WHERE {mine}"
+            f" AND f.superseded_at IS NULL) ORDER BY n.notice_id LIMIT ?", (limit,))
+
     def previous_signal_ids(self, entity_key: str, exclude_run: str = "") -> set[str]:
         """Rule ids already reported for this entity — used to suppress repeats."""
         rows = self._query("SELECT payload FROM findings WHERE entity_key=?"

@@ -60,6 +60,11 @@ def populated(store):
     ("JOHN.Q.ROE2.CIV@MAIL.MIL", "John Q Roe"),
     ("JANE.R.DOE3.CIV@MAIL.MIL", "Jane R Doe"),
     ("alex.p.roe.civ@mail.mil", "Alex P Roe"),
+    # An Air Force office's code, two letters and lower case: not a surname.
+    ("jane.roe.10.fa8649@us.af.mil", "Jane Roe"),
+    ("JOHN.DOE.FA8650@US.AF.MIL", "John Doe"),
+    # Two letters and a digit or two is still a person's name.
+    ("li.wu2.civ@mail.mil", "Li Wu"),
 ])
 def test_officer_display_name_is_readable(email, expected):
     from foci_screen.connectors.fpds import _pretty_name

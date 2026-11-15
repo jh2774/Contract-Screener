@@ -2788,8 +2788,25 @@ def scheduled_watchlist(request: Request, _tenant: str = Depends(scheduler_tenan
     site.note_job("screens", result["status"], worked=not idle)
     if idle:
         _rescore_old_findings(site)
+        _withdraw_notices_left_behind(site)
         _refresh_people_data(site)
     return result
+
+
+def _withdraw_notices_left_behind(site: Store) -> None:
+    """Undecided notices whose finding no longer stands, set aside with the
+    reason (Store.notices_left_behind): after the check above, which may
+    retire findings, and for those left pending before a clean screen
+    withdrew its contractor's notices itself. Each call then finds none."""
+    from ..pipeline import CLEAN_SCREEN_NOTE
+    try:
+        withdrawn = sum(site.withdraw_notice(n["tenant_id"], n["notice_id"], CLEAN_SCREEN_NOTE)
+                        for n in site.notices_left_behind())
+    except Exception as exc:            # noqa: BLE001 - housekeeping; the call still answers
+        log.warning("could not withdraw notices whose findings no longer stand: %s", exc)
+        return
+    if withdrawn:
+        log.info("undecided notices whose findings no longer stand, withdrawn: %s", withdrawn)
 
 
 def _refresh_people_data(site: Store) -> None:
