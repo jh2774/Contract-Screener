@@ -3873,7 +3873,7 @@ function scopeProgressCard(d) {
       : `Nobody is watching this office yet, so nothing new is read.
          <a href="#/scope/${encodeURIComponent(s.id)}">Start watching it</a>.`}
       Email alerts below go out when any of them is flagged.</p>
-    ${screenAllControls(watch, s.due ?? (t.companies - t.screened_here))}
+    ${screenAllControls(watch, s.due ?? (t.companies - t.screened_here), t.companies)}
   </div>`;
 }
 
@@ -3884,12 +3884,20 @@ function scopeProgressCard(d) {
  * pages, and the button and line on whichever page shows them follow it. */
 let screenAll = null;
 
-function screenAllControls(watch, left) {
+/* `left`: how many are due a screen — never screened, or screened before the
+ * rules last changed or a month ago. `total`: every contractor of the office.
+ * With some up to date the button says so: "Screen all 123 now" beside 523
+ * contractors read as if 400 had gone missing (November 2026). */
+function screenAllControls(watch, left, total) {
   const s = authStatus && authStatus.screening;
   if (!watch || !s || !s.admin || left <= 0) return "";
+  const some = total > left;
   return `<div class="actions"><button class="primary" id="screen-all"
-      data-watch="${esc(watch.watchlist_id)}">Screen all ${num(left)} now</button></div>
-    <p class="muted" id="screen-all-status" role="status" style="font-size:12.5px">For admins:
+      data-watch="${esc(watch.watchlist_id)}">${some
+        ? `Screen the ${num(left)} still due now` : `Screen all ${num(left)} now`}</button></div>
+    <p class="muted" id="screen-all-status" role="status" style="font-size:12.5px">${some
+      ? `${num(total - left)} of ${num(total)} are up to date; ${num(left)}
+         ${left === 1 ? "is" : "are"} due a screen. ` : ""}For admins:
       runs one batch after another — dozens of contractors every few minutes — until every
       one not yet screened, or screened before the rules last changed, is done. Keep this
       page open; stop at any time.</p>`;
@@ -3994,7 +4002,7 @@ async function viewScope(id) {
       <p>${num(p.contractors)} contractor${p.contractors === 1 ? "" : "s"} found so far;
         ${num(p.screened)} screened.</p>
       <div class="actions"><button id="scope-open">Open its portfolio</button></div>
-      ${screenAllControls(p.watch, p.due ?? (p.contractors - p.screened))}
+      ${screenAllControls(p.watch, p.due ?? (p.contractors - p.screened), p.contractors)}
     </div>` : ""}
 
     <div class="card">
