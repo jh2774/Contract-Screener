@@ -4019,6 +4019,27 @@ async function viewScope(id) {
   };
 }
 
+/* A contractor's rating on a portfolio. With no finding standing, [MINIMAL
+ * RISK] says its last screen read every source and found nothing at or above
+ * the threshold. [NO FINDINGS] is kept for when the information could not be
+ * gathered: a source failed or did not answer, or no screen on record here
+ * says every source was read (those before November 2026 did not). Why is on
+ * hover, and written under it when a source failed. */
+function portfolioRating(r) {
+  if (!r.screened_here) return '<span class="pill">not screened here</span>';
+  if (r.severity) return sevTag(r.severity);
+  const unread = Array.isArray(r.unread) ? r.unread.map((s) => s.replace(/^The /, "the ")) : null;
+  if (unread && !unread.length) {
+    return `<span class="sev sev-minimal" title="Its last screen read every source and found
+      nothing at or above the threshold">minimal risk</span>`;
+  }
+  const why = unread ? `Its last screen could not read: ${unread.join("; ")}.`
+    : "No screen recorded here says every source was read. Its next screen will.";
+  return `<span class="sev sev-none" title="${esc(why)}">no findings</span>${unread
+    ? `<div class="muted" style="font-size:12px">couldn’t read: ${esc(unread.join("; "))}</div>`
+    : ""}`;
+}
+
 function portfolioTable(companies, removable = true) {
   const contractors = companies.filter((r) => r.kind !== "adviser");
   const firms = companies.filter((r) => r.kind === "adviser");
@@ -4053,7 +4074,7 @@ function portfolioTable(companies, removable = true) {
   const contractorRows = contractors.map((r) => `
     <tr>
       <td>${linkEntity(r.page_key || r.entity_key, r.entity_name)}</td>
-      <td>${r.screened_here ? sevTag(r.severity) : '<span class="pill">not screened here</span>'}</td>
+      <td>${portfolioRating(r)}</td>
       <td class="num">${r.contract_count ? num(r.contract_count) : "—"}</td>
       <td class="num">${r.obligated ? money(r.obligated) : "—"}</td>
       <td>${raise(r)}</td>

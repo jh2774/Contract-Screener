@@ -53,7 +53,13 @@ from ..notify.mailer import LABEL as LABEL_OF_MAIL
 from ..notify.mailer import Mailer
 from ..risk import catalogue as rule_catalogue
 from ..risk import rescore
-from ..store import DRIVER_MISSING, Store, annotate_diff, postgres_driver_available
+from ..store import (
+    DRIVER_MISSING,
+    Store,
+    annotate_diff,
+    decode_unread,
+    postgres_driver_available,
+)
 from . import auth, limits
 from .headers import SecurityHeaders
 from .schemas import (
@@ -1703,6 +1709,7 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
     pages = list(dict.fromkeys(page_of.values()))
     totals_of = store.contract_totals_by_entity(pages)
     latest_of = store.latest_findings(pages)
+    screen_of = store.screens_by_key(pages)
     cik_of = store.confirmed_cik_by_key([*page_of, *pages])
     watches = store.vehicle_watches_by_key() if contractors else {}
     # A watch kept under a name typed before the company was screened, not an
@@ -1738,6 +1745,7 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
         page_key = page_of.get(typed, typed)
         totals = totals_of.get(page_key) or {"contract_count": 0, "obligated": 0.0}
         latest = latest_of.get(page_key)
+        screen = screen_of.get(page_key)
         screened = bool(totals["contract_count"]) or bool(latest)
         # Funds named after it, as last looked up on its page. The page is at
         # `page_key`, so that is where a look was recorded — unless it was
@@ -1756,10 +1764,12 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
                            or company.name or company.key,
             "severity": (latest or {}).get("severity"),
             "score": (latest or {}).get("total_score"),
-            "last_screened": (latest or {}).get("generated_at"),
+            "last_screened": (screen or {}).get("screened_at")
+                             or (latest or {}).get("generated_at"),
             "obligated": totals["obligated"],
             "contract_count": totals["contract_count"],
             "screened_here": screened,
+            **_unread_of(screen),
             "kind": "contractor",
         })
 
@@ -1825,6 +1835,15 @@ def _scope_progress(store: Store, scope) -> dict:
                       "catching_up": bool(watch.get("backlog"))} if watch else None}
 
 
+def _unread_of(screen: dict | None) -> dict:
+    """For a portfolio row with no finding standing: `unread`, the sources the
+    contractor's last screen could not read — [] for none; None when no screen
+    of it is recorded, or it was recorded before November 2026 without saying.
+    The page says MINIMAL RISK only for a screen that read them all, and NO
+    FINDINGS where the information could not be gathered."""
+    return {"unread": (screen or {}).get("unread")}
+
+
 def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
     """A portfolio that is a whole office: its contractors a page at a time,
     the most serious latest finding first, with the totals for all of them."""
@@ -1839,6 +1858,7 @@ def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
         "obligated": float(r["obligated"] or 0),
         "contract_count": int(r["contract_count"] or 0),
         "screened_here": bool(r["screened_at"] or r["finding_at"]), "kind": "contractor",
+        "unread": decode_unread(r["unread"]),
         "cik": None, "latest_raise": None, "funds": None,
     } for r in rows[:SCOPE_PAGE]]
     return {

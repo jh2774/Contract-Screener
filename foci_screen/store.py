@@ -419,12 +419,15 @@ CREATE TABLE IF NOT EXISTS rate_counts (
 );
 -- When each contractor was last screened in full, finding or not. A watch on
 -- a whole office screens dozens each run, those never screened first, then the
--- longest ago.
+-- longest ago. `unread`: the sources that screen meant to read and could not,
+-- as a JSON list ("[]", every one read); NULL for a screen recorded before
+-- November 2026, or none made (a sole proprietor is not screened).
 CREATE TABLE IF NOT EXISTS entity_screens (
     tenant_id    TEXT NOT NULL,
     entity_key   TEXT NOT NULL,
     screened_at  TEXT NOT NULL,
     rules_version INTEGER NOT NULL DEFAULT 0,
+    unread       TEXT,
     PRIMARY KEY (tenant_id, entity_key)
 );
 -- What each account has searched for, opened and screened, newest first: the
@@ -650,6 +653,7 @@ CREATE INDEX IF NOT EXISTS idx_formd_index_filed ON formd_index(filed);
 # Applied only where the column is genuinely absent.
 COLUMN_ADDITIONS = [
     ("entity_screens", "rules_version", "INTEGER NOT NULL DEFAULT 0"),
+    ("entity_screens", "unread", "TEXT"),
     ("watchlists", "policy", "TEXT"),
     ("runs", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
     ("runs", "status", "TEXT NOT NULL DEFAULT 'complete'"),
@@ -3345,14 +3349,28 @@ class Store:
                 return True
         return False
 
-    def mark_entity_screened(self, entity_key: str) -> None:
-        """Screened now, under the current rules (`scopes.RULES_VERSION`)."""
+    def mark_entity_screened(self, entity_key: str, unread: list[str] | None = None) -> None:
+        """Screened now, under the current rules (`scopes.RULES_VERSION`).
+        `unread`: the sources the screen could not read — [] for none; None
+        when no screen was made, or what it read is not known."""
         with self._tx() as c:
             c.execute("INSERT INTO entity_screens (tenant_id, entity_key, screened_at,"
-                      " rules_version) VALUES (?,?,?,?) ON CONFLICT (tenant_id, entity_key)"
+                      " rules_version, unread) VALUES (?,?,?,?,?)"
+                      " ON CONFLICT (tenant_id, entity_key)"
                       " DO UPDATE SET screened_at=excluded.screened_at,"
-                      " rules_version=excluded.rules_version",
-                      (self.tenant_id, entity_key, _now(), RULES_VERSION))
+                      " rules_version=excluded.rules_version, unread=excluded.unread",
+                      (self.tenant_id, entity_key, _now(), RULES_VERSION,
+                       None if unread is None else json.dumps(list(unread))))
+
+    def screens_by_key(self, entity_keys: list[str]) -> dict[str, dict]:
+        """{entity key: {screened_at, unread}} of each contractor's last
+        screen, for those screened; `unread` as `mark_entity_screened` took it."""
+        return {r["entity_key"]: {"screened_at": r["screened_at"],
+                                  "unread": decode_unread(r["unread"])}
+                for r in self._rows_in(
+                    "SELECT entity_key, screened_at, unread FROM entity_screens"
+                    " WHERE tenant_id=? AND entity_key IN ({marks})",
+                    list(dict.fromkeys(k for k in entity_keys if k)))}
 
     def scope_entity_keys(self, scope) -> list[str]:
         clause, params = scope.sql()
@@ -3400,7 +3418,7 @@ class Store:
         clause, params = scope.sql("c")
         return self._query(
             f"SELECT e.entity_key, e.entity_name, e.contract_count, e.obligated,"
-            f" s.screened_at, f.severity, f.score, f.created_at AS finding_at"
+            f" s.screened_at, s.unread, f.severity, f.score, f.created_at AS finding_at"
             f" FROM (SELECT c.entity_key, MAX(c.entity_name) AS entity_name,"
             f" COUNT(*) AS contract_count, SUM(c.amount) AS obligated FROM contracts c"
             f" WHERE c.tenant_id=? AND ({clause}) GROUP BY c.entity_key) e"
@@ -3969,6 +3987,17 @@ def _chunked(items: list, size: int = 500):
     past SQLite's limit on parameters in older builds."""
     for i in range(0, len(items), size):
         yield items[i:i + size]
+
+
+def decode_unread(text: str | None) -> list[str] | None:
+    """`entity_screens.unread` back as a list: None when not recorded."""
+    if text is None:
+        return None
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return [str(v) for v in value] if isinstance(value, list) else None
 
 
 def _decode_watch(row: dict) -> dict:

@@ -33,7 +33,16 @@ def _line(company: dict) -> str:
     if not company.get("screened_here"):
         return f"{name} — not screened on this site yet"
     severity = company.get("severity")
-    return f"{name} — {severity}" if severity else f"{name} — screened, nothing found"
+    if severity:
+        return f"{name} — {severity}"
+    # As the portfolio page has it (app.js portfolioRating): minimal risk only
+    # for a screen that read every source; no findings where it could not.
+    unread = company.get("unread")
+    if isinstance(unread, list) and not unread:
+        return f"{name} — minimal risk"
+    if unread:
+        return f"{name} — no findings: its last screen could not read {'; '.join(unread)}"
+    return f"{name} — no findings: no screen recorded here says every source was read"
 
 
 def compose(view: dict, key: str, base_url: str, *, sent_by: str = "",

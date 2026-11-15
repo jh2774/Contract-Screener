@@ -215,7 +215,7 @@ class Screener:
             finding = self._screen_entity(entity, ent_contracts, run_id, opts,
                                           progress, record_changes)
             # Screened, finding or not: screening it again is a second look.
-            self.store.mark_entity_screened(entity.key())
+            self.store.mark_entity_screened(entity.key(), self._unread_of(entity.key()))
             if finding:
                 # Saved here rather than after the loop. A screen takes minutes
                 # and, where there is no queue, runs inside a web process that
@@ -305,7 +305,7 @@ class Screener:
                 continue
             entity = self._build_entity(name, contracts, opts)
             finding = self._screen_entity(entity, contracts, run_id, opts, progress, [])
-            self.store.mark_entity_screened(key)
+            self.store.mark_entity_screened(key, self._unread_of(key))
             screened += 1
             if finding:
                 self.store.save_finding(finding)
@@ -949,6 +949,12 @@ class Screener:
         return [d for d in docs if d.text.strip()]
 
     # ------------------------------------------------------------ screening
+    def _unread_of(self, key: str) -> list[str] | None:
+        """What the screen just made of `key` could not read ([] for nothing),
+        or None when no screen of it said."""
+        last = getattr(self, "_last_unread", None)
+        return last[1] if last and last[0] == key else None
+
     def _screen_entity(self, entity: Entity, contracts: list[Contract], run_id: str,
                        opts: ScreenOptions, progress,
                        record_changes: list[dict] | None = None) -> Finding | None:
@@ -1015,6 +1021,10 @@ class Screener:
 
         finding = engine.build_finding(entity, contracts, signals, run_id=run_id)
         finding.coverage = coverage
+        # Kept for the screen's record (`_unread_of`): a clean screen saves no
+        # finding, and a portfolio says MINIMAL RISK only for one that read
+        # every source.
+        self._last_unread = (entity.key(), _unread(coverage))
         progress(f"  -> {finding.severity.upper()} (score {finding.total_score}, "
                  f"{len(finding.signals)} signals)")
         if finding.severity == "info" and _read_in_full(coverage):
@@ -1057,12 +1067,17 @@ def _plain(name: str) -> str:
     return " ".join(tokens(name))
 
 
+def _unread(coverage: dict[str, str]) -> list[str]:
+    """The sources a screen meant to read and could not: one failed, or did
+    not answer (_gather's `coverage`). A source left out on purpose — no SEC
+    record matched, a kind of release not read here — is not among them."""
+    return [label for label, v in coverage.items()
+            if v.startswith("not fully checked") or v.startswith("not checked: it failed")]
+
+
 def _read_in_full(coverage: dict[str, str]) -> bool:
-    """Whether a screen read every source it meant to: none failed, and none
-    went unanswered (_gather's `coverage`). A source left out on purpose — no
-    SEC record matched, a kind of release not read here — is not a failure."""
-    return not any(v.startswith("not fully checked") or v.startswith("not checked: it failed")
-                   for v in coverage.values())
+    """Whether a screen read every source it meant to (`_unread`)."""
+    return not _unread(coverage)
 
 
 def contract_from_row(row: dict) -> Contract:

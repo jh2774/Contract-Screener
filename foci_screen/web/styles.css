@@ -410,6 +410,9 @@ h3 { font-size: 13.5px; margin: 0 0 8px; color: var(--text); font-weight: 700; }
 .sev-low      { color: var(--low); }
 .sev-info     { color: var(--info); }
 .sev-none     { color: var(--muted); font-weight: 400; }
+/* A portfolio's "screened, every source read, nothing found": plain text, not
+   a risk colour, and not the grey of "could not be gathered". */
+.sev-minimal  { color: var(--text); }
 
 /* ----------------------------------------------------------------- tables */
 
