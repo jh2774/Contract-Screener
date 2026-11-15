@@ -194,8 +194,12 @@ def month_range(month: str) -> tuple[str, str]:
 #      "JSC STAR"), raised only with something beyond the name; a clean
 #      screen means the contractor's earlier findings no longer stand; and the
 #      company's people, from its Form D, screened (people.py)
+#   7  15 Nov 2026: a registrant is a contractor's parent by its filings only
+#      when the contractor's name says more than the registrant's own
+#      ("AETERNUM, LLC" is not "Aeternum Health, Inc."'s subsidiary for being
+#      named in its filings: every one of them names "Aeternum")
 # Once a version is deployed, a further change takes the next number.
-RULES_VERSION = 6
+RULES_VERSION = 7
 
 
 def rescreen_before(days: int = 30, now: datetime | None = None) -> str:

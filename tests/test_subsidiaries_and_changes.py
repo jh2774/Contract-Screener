@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from foci_screen.connectors.sec_edgar import EdgarConnector
+from foci_screen.connectors.sec_edgar import EdgarConnector, names_more_than
 from foci_screen.models import (
     Change,
     Contract,
@@ -26,9 +26,11 @@ from foci_screen.risk import engine
 from foci_screen.store import Store
 
 SPIRE, MOMENTUS, ATLAS = "0001816017", "0001781162", "0000000777"
+AETERNUM = "0000764630"
 TICKERS = {"0": {"cik_str": 1816017, "title": "Spire Global, Inc."},
            "1": {"cik_str": 1781162, "title": "Momentus Inc."},
-           "2": {"cik_str": 777, "title": "Atlas Corp"}}
+           "2": {"cik_str": 777, "title": "Atlas Corp"},
+           "3": {"cik_str": 764630, "title": "AETERNUM HEALTH, INC."}}
 
 
 class Http:
@@ -102,6 +104,40 @@ def test_a_registrant_with_another_distinctive_name_is_never_asked(store):
     assert screener(store, http)._identity("U1", "NORTHWIND LABS LLC",
                                            award("NORTHWIND LABS LLC"))[0] == ""
     assert http.asked == []
+
+
+def test_a_registrant_whose_own_name_holds_the_awardees_is_no_parent(store):
+    """The live site read a shell company's change of control as AFWERX's
+    AETERNUM, LLC's (November 2026): "Aeternum Health, Inc." names
+    "Aeternum" in every filing it makes, about itself."""
+    http = Http({(AETERNUM, "aeternum"): ("8-K", "2026-02-23")})
+    cik, title, note = screener(store, http)._identity("U1", "AETERNUM, LLC",
+                                                       award("AETERNUM, LLC"))
+    assert (cik, title, note) == ("", "", "")
+    assert http.asked == [], "its filings are not searched for its own name"
+    assert store.get_entity_link("U1")["cik"] == ""
+
+
+def test_whose_name_says_more_than_the_registrants():
+    assert names_more_than("MOMENTUS SPACE LLC", "Momentus Inc.")
+    assert names_more_than("BOEING AEROSPACE OPERATIONS, INC.", "BOEING CO")
+    assert not names_more_than("AETERNUM, LLC", "AETERNUM HEALTH, INC.")
+    assert not names_more_than("Acme Inc", "ACME LLC"), "legal form aside, the same name"
+
+
+def test_finances_are_shown_only_while_the_link_names_their_registrant(store):
+    store.record_auto_link("U1", entity_name="AETERNUM, LLC", cik=AETERNUM,
+                           matched_title="AETERNUM HEALTH, INC.")
+    store.save_financials("U1", {"cik": AETERNUM, "statements": {"source": "xbrl"}})
+    assert store.financials("U1")["cik"] == AETERNUM
+    store.set_entity_link("U1", status="rejected")
+    assert store.financials("U1") is None, "not this company: not its statements"
+    store.set_entity_link("U1", status="confirmed", cik=AETERNUM)
+    assert store.financials("U1")["cik"] == AETERNUM, "nothing deleted: back with the tie"
+    store.set_entity_link("U1", status="confirmed", cik=MOMENTUS)
+    assert store.financials("U1") is None, "another registrant's, until a screen reads it"
+    store.save_financials("U2", {"cik": SPIRE})
+    assert store.financials("U2")["cik"] == SPIRE, "no link on record: shown as before"
 
 
 # ------------------------------------------------------------- what changed

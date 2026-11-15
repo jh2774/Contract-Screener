@@ -2943,6 +2943,18 @@ class Store:
                  matched_title, float(confidence or 0.0), "auto",
                  "edgar_name_match", _now()))
 
+    def forget_auto_link(self, tenant_id: str, entity_key: str, cik: str) -> bool:
+        """Take the registrant out of a link the name matcher made, when the
+        rules now would not make it (risk/rescore.py), so the contractor's
+        page stops offering it to confirm. A person's decision is never
+        touched, nor a link that has since moved to another registrant; the
+        next screen decides afresh."""
+        with self._tx() as c:
+            c.execute("UPDATE entity_links SET cik='', updated_at=? WHERE tenant_id=?"
+                      " AND entity_key=? AND status='auto' AND cik=?",
+                      (_now(), tenant_id, entity_key.upper(), cik))
+            return c.rowcount() == 1
+
     def set_entity_link(self, entity_key: str, *, status: str, cik: str | None = None,
                         note: str = "", decided_by: str = "",
                         matched_title: str = "") -> dict:
@@ -3076,14 +3088,27 @@ class Store:
                       (self.tenant_id, entity_key, json.dumps(payload, default=str), _now()))
 
     def financials(self, entity_key: str) -> dict | None:
+        """The last screen's reading of the contractor's finances, while the
+        contractor is still tied to the registrant they were read from.
+
+        A link rejected, confirmed to another registrant, or no longer made
+        leaves the reading in place until a screen replaces it, and a screen
+        with no SEC record reads none: shown regardless, it is another
+        company's statements on this contractor's page.
+        """
         row = self._one("SELECT payload, computed_at FROM entity_financials WHERE"
                         " tenant_id=? AND entity_key=?", (self.tenant_id, entity_key))
         if not row:
             return None
         try:
-            return {**json.loads(row["payload"]), "computed_at": row["computed_at"]}
+            found = {**json.loads(row["payload"]), "computed_at": row["computed_at"]}
         except (TypeError, ValueError):
             return None
+        link = self.get_entity_link(entity_key)
+        if link is not None and found.get("cik") and \
+                (link.get("cik") or "").zfill(10) != str(found["cik"]).zfill(10):
+            return None
+        return found
 
     # ------------------------------------------------------ reference data
     def claim_reference_refresh(self, kind: str, tried_before: str) -> bool:

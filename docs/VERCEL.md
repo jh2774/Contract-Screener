@@ -409,7 +409,10 @@ clean result is never confused with an unread one; the contractor's page has the
 A contractor whose awards go to a subsidiary is screened on its parent's SEC filings when the
 award record names a parent that is a registrant, or when a registrant with the same
 distinctive name ("Momentus Inc." for "Momentus Space LLC") names the subsidiary in its own
-filings; the summary says whose filings were read.
+filings; the summary says whose filings were read. The subsidiary's name has to say more than
+the registrant's own: "Aeternum Health, Inc." names "Aeternum" in every filing it makes, which
+makes it no parent of "Aeternum, LLC". A contractor's finances are shown only while it is still
+tied to the registrant they were read from.
 
 ## Watching a whole office or agency (AFWERX, AFRL)
 

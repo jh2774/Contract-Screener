@@ -23,7 +23,7 @@ from .connectors.fpds import FPDSConnector
 from .connectors.registries import IAPDConnector, SAMConnector, USPTOConnector
 from .connectors.sam_exclusions import SAMExclusionsConnector
 from .connectors.screening_lists import ScreeningLists
-from .connectors.sec_edgar import EdgarConnector
+from .connectors.sec_edgar import EdgarConnector, names_more_than
 from .connectors.usaspending import USASpendingConnector, looks_like_an_individual
 from .connectors.uspto_dataset import PatentAssignmentDataset
 from .connectors.webwatch import WebWatchConnector
@@ -697,6 +697,11 @@ class Screener:
             return "", matched, score, ""
         for candidate in names:
             for cik, title in like(candidate):
+                # Every filing "Aeternum Health, Inc." makes names "Aeternum":
+                # finding the awardee's name there ties the two only when that
+                # name says more than the registrant's own.
+                if not names_more_than(candidate, title):
+                    continue
                 evidence = names_it(cik, candidate)
                 if evidence:
                     return (cik, title, score,

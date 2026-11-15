@@ -147,7 +147,7 @@ def test_the_check_takes_them_out_and_withdraws_their_notices(tmp_path):
 
     counts = rescore.run(store)
     assert counts == {"checked": 2, "rated_again": 1, "no_longer_stand": 1,
-                      "notices_withdrawn": 1}
+                      "notices_withdrawn": 1, "links_cleared": 0}
     assert store.search_findings(entity_key="HERMEUS CORP") == [], "no longer stands"
     assert store.entity_history("HERMEUS CORP"), "but stays in the contractor's history"
     [victory] = store.search_findings(entity_key="VICTORY SYSTEMS LLC")
@@ -161,6 +161,91 @@ def test_the_check_takes_them_out_and_withdraws_their_notices(tmp_path):
         "a withdrawn notice does not stop what still stands being raised"
 
     assert rescore.run(store)["checked"] == 0, "each finding is checked once"
+    store.close()
+
+
+# Rules version 7: AFWERX's AETERNUM, LLC as the live site held it on 15 November
+# 2026, read on the filings of a shell company whose own name holds its whole name.
+AETERNUM_CIK = "0000764630"
+AETERNUM_NOTE = ("SEC filings read: those of AETERNUM HEALTH, INC., its parent, which names "
+                 "Aeternum in its 8-K filed 2026-02-23.")
+CONTROL = {"rule_id": "EDGAR-8K-5.01", "category": "FOCI", "severity": "medium",
+           "score": 12.0, "title": "8-K Item 5.01: Changes in Control of Registrant",
+           "source": "sec_edgar", "document_key": f"{AETERNUM_CIK}:0001493152-26-032365",
+           "evidence": "SEC Form 8-K, Item 5.01 — Changes in Control of Registrant"}
+CASH = {"rule_id": "FIN-CASH-01", "category": "FINANCE", "severity": "medium",
+        "score": 10.0, "title": "Cash for under a year", "source": "financials",
+        "document_key": "fin:PCP1AHXNG2F5:cash", "evidence": "$0 in cash"}
+
+
+def aeternum(*signals, note=AETERNUM_NOTE):
+    found = payload(*signals, severity="medium")
+    found["entity"] = {"name": "AETERNUM, LLC", "uei": "PCP1AHXNG2F5", "cik": AETERNUM_CIK,
+                       "countries": ["USA"], "aliases": ["AETERNUM HEALTH, INC."],
+                       "sec_note": note}
+    return found
+
+
+def test_a_parent_whose_own_name_holds_the_contractors_is_taken_out():
+    assert rescore.wrong_parent(aeternum()) == "AETERNUM HEALTH, INC."
+    assert rescore.retired(CONTROL, aeternum()) and not rescore.retired(CONTROL)
+    assert rescore.rescore(aeternum(CONTROL, CASH)) is None
+    boeing = aeternum(CONTROL, note="SEC filings read: those of BOEING CO, its parent, which "
+                                    "names Boeing Aerospace Operations in its 10-K filed "
+                                    "2012-02-09.")
+    assert rescore.wrong_parent(boeing) == "" and rescore.rescore(boeing) is boeing
+    by_name = aeternum(CONTROL, note="SEC filings read: those of Virtuix Holdings Inc.")
+    assert rescore.rescore(by_name) is by_name, "a name match is not this check's to judge"
+
+
+def test_what_the_other_company_did_not_give_stands_without_its_record():
+    after = rescore.rescore(aeternum(CONTROL, CASH, EXCLUSION))
+    assert [s["rule_id"] for s in after["signals"]] == ["EXCL-SAM-NAME-01"]
+    assert after["entity"]["name"] == "AETERNUM, LLC"
+    assert not {"cik", "aliases", "sec_note"} & set(after["entity"])
+    compound = {"rule_id": "COMPOUND-01", "category": "FOCI", "severity": "high",
+                "score": 20.0, "source": "correlation", "document_key": "",
+                "title": "Compound risk", "evidence": f"{CONTROL['title']} + IP pledged"}
+    after = rescore.rescore(aeternum(CONTROL, compound, EXCLUSION))
+    assert [s["rule_id"] for s in after["signals"]] == ["EXCL-SAM-NAME-01"], \
+        "half of it was the other company's"
+
+
+def test_the_check_clears_the_link_unless_a_person_made_it(tmp_path):
+    store = Store(str(tmp_path / "p.db"), tenant_id="default")
+    ids = {}
+    for key in ("PCP1AHXNG2F5", "CONFIRMED1"):
+        with store._tx() as c:
+            c.execute("INSERT INTO findings (run_id, tenant_id, entity_key, entity_name,"
+                      " severity, score, payload, created_at, rules_version)"
+                      " VALUES (?,?,?,?,?,?,?,?,6)",
+                      ("old-run", "default", key, "AETERNUM, LLC", "medium", 22.0,
+                       json.dumps(aeternum(CONTROL, CASH)), "2026-11-14T07:44:31Z"))
+        ids[key] = store.search_findings(entity_key=key, limit=1)[0]["finding_id"]
+        store.record_auto_link(key, entity_name="AETERNUM, LLC", cik=AETERNUM_CIK,
+                               matched_title="AETERNUM HEALTH, INC.", confidence=0.75)
+        store.save_financials(key, {"cik": AETERNUM_CIK, "statements": {"source": "xbrl"}})
+    store.set_entity_link("CONFIRMED1", status="confirmed", cik=AETERNUM_CIK)
+    notice = store.create_notice(run_id="old-run", entity_key="PCP1AHXNG2F5",
+                                 entity_name="AETERNUM, LLC", severity="medium",
+                                 recipient="ko@agency.example", officer_confidence="high",
+                                 subject="Notice", body_text="...",
+                                 finding_id=str(ids["PCP1AHXNG2F5"]))
+
+    assert rescore.run(store) == {"checked": 2, "rated_again": 0, "no_longer_stand": 2,
+                                  "notices_withdrawn": 1, "links_cleared": 1}
+    assert store.search_findings(entity_key="PCP1AHXNG2F5") == []
+    link = store.get_entity_link("PCP1AHXNG2F5")
+    assert (link["status"], link["cik"]) == ("auto", "")
+    assert store.financials("PCP1AHXNG2F5") is None, "Aeternum Health's statements"
+    kept = store.get_entity_link("CONFIRMED1")
+    assert (kept["status"], kept["cik"]) == ("confirmed", AETERNUM_CIK), "a person said so"
+    assert store.financials("CONFIRMED1")["cik"] == AETERNUM_CIK
+
+    withdrawn = store.get_notice(notice)
+    assert withdrawn["status"] == "withdrawn"
+    assert ("anything read from the SEC filings of AETERNUM HEALTH, INC., which they no "
+            "longer take for this contractor's parent") in withdrawn["decision_note"]
     store.close()
 
 

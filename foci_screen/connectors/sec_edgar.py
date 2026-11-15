@@ -435,6 +435,20 @@ def normalise_holder(name: str) -> str:
     return _normalise(re.sub(r"^\s*THE\s+", "", name, flags=re.I))
 
 
+def names_more_than(awardee: str, registrant: str) -> bool:
+    """Whether the awardee's name, legal form aside, has a word the
+    registrant's own name lacks: "MOMENTUS SPACE LLC" of "Momentus Inc.", not
+    "AETERNUM, LLC" of "Aeternum Health, Inc."
+
+    Only then can a registrant's filings naming the awardee tie the two. A
+    name held whole inside the registrant's own is in every filing the
+    registrant makes — about itself — and in November 2026 that took a shell
+    company's change of control for an AFWERX contractor's.
+    """
+    from .screening_lists import tokens
+    return bool(set(tokens(awardee)) - set(tokens(registrant)))
+
+
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
