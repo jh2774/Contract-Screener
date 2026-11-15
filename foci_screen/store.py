@@ -3362,15 +3362,42 @@ class Store:
                       (self.tenant_id, entity_key, _now(), RULES_VERSION,
                        None if unread is None else json.dumps(list(unread))))
 
-    def screens_by_key(self, entity_keys: list[str]) -> dict[str, dict]:
-        """{entity key: {screened_at, unread}} of each contractor's last
-        screen, for those screened; `unread` as `mark_entity_screened` took it."""
-        return {r["entity_key"]: {"screened_at": r["screened_at"],
-                                  "unread": decode_unread(r["unread"])}
-                for r in self._rows_in(
-                    "SELECT entity_key, screened_at, unread FROM entity_screens"
-                    " WHERE tenant_id=? AND entity_key IN ({marks})",
-                    list(dict.fromkeys(k for k in entity_keys if k)))}
+    def screen_states(self, entity_keys: list[str]) -> dict[str, dict]:
+        """{entity key: {screened, sole_proprietor, unread, screened_at}} for
+        each key asked, in one statement however many.
+
+        `screened`: screened here — a screen recorded, a finding ever made or
+        a filing linked (as `screened_before`), not only awards read for a
+        whole office. `sole_proprietor`: its awards say it is one, a person,
+        whom the screen passes over (a whole office's run records it as
+        screened, so it is not up to date again tomorrow). `unread`: the
+        sources its last screen could not read; a screen recorded before
+        November 2026 did not say, and is taken to have read them all."""
+        keys = list(dict.fromkeys(k for k in entity_keys if k))
+        out = {k: {"screened": False, "sole_proprietor": False, "unread": [],
+                   "screened_at": None} for k in keys}
+        for part in _chunked(keys, 200):
+            marks = ",".join("?" * len(part))
+            rows = self._query(
+                f"SELECT entity_key, 'screen' AS kind, unread, screened_at FROM entity_screens"
+                f" WHERE tenant_id=? AND entity_key IN ({marks})"
+                f" UNION ALL SELECT DISTINCT entity_key, 'finding', NULL, NULL FROM findings"
+                f" WHERE tenant_id=? AND entity_key IN ({marks})"
+                f" UNION ALL SELECT DISTINCT entity_key, 'document', NULL, NULL"
+                f" FROM entity_documents WHERE tenant_id=? AND entity_key IN ({marks})"
+                f" UNION ALL SELECT DISTINCT entity_key, 'sole', NULL, NULL FROM contracts"
+                f" WHERE tenant_id=? AND entity_key IN ({marks}) AND sole_proprietor='yes'",
+                (self.tenant_id, *part) * 4)
+            for r in rows:
+                state = out[r["entity_key"]]
+                if r["kind"] == "sole":
+                    state["sole_proprietor"] = True
+                    continue
+                state["screened"] = True
+                if r["kind"] == "screen":
+                    state["unread"] = decode_unread(r["unread"]) or []
+                    state["screened_at"] = r["screened_at"]
+        return out
 
     def scope_entity_keys(self, scope) -> list[str]:
         clause, params = scope.sql()
@@ -3418,7 +3445,7 @@ class Store:
         clause, params = scope.sql("c")
         return self._query(
             f"SELECT e.entity_key, e.entity_name, e.contract_count, e.obligated,"
-            f" s.screened_at, s.unread, f.severity, f.score, f.created_at AS finding_at"
+            f" s.screened_at, f.severity, f.score, f.created_at AS finding_at"
             f" FROM (SELECT c.entity_key, MAX(c.entity_name) AS entity_name,"
             f" COUNT(*) AS contract_count, SUM(c.amount) AS obligated FROM contracts c"
             f" WHERE c.tenant_id=? AND ({clause}) GROUP BY c.entity_key) e"

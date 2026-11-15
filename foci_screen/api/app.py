@@ -57,7 +57,6 @@ from ..store import (
     DRIVER_MISSING,
     Store,
     annotate_diff,
-    decode_unread,
     postgres_driver_available,
 )
 from . import auth, limits
@@ -1007,6 +1006,7 @@ def my_activity(request: Request) -> dict:
         companies.append({"key": row["target"], "name": row["label"], "at": row["at"],
                           "severity": latest.get("severity"),
                           "last_screened": latest.get("created_at")})
+    _with_ratings(store, companies, key="key")
     screens = []
     for row in site.activity(user["user_id"], "screen", 8):
         run = store.get_run(row["target"]) or {}
@@ -1588,6 +1588,9 @@ def get_entity(entity_key: str, request: Request,
         "contracts_offset": offset,
         "contracts_more": more,
         "latest_finding": latest,
+        # With no finding standing, what to call it: minimal risk, or no
+        # findings and why (`_rating_state`).
+        "rating": None if latest else _rating_state(store.screen_states([key]).get(key)),
         "history": store.entity_history(key),
         # What moved in the award record, one row per event, including awards
         # that have since moved to another contractor. The contracts rows
@@ -1709,7 +1712,7 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
     pages = list(dict.fromkeys(page_of.values()))
     totals_of = store.contract_totals_by_entity(pages)
     latest_of = store.latest_findings(pages)
-    screen_of = store.screens_by_key(pages)
+    state_of = store.screen_states(pages)
     cik_of = store.confirmed_cik_by_key([*page_of, *pages])
     watches = store.vehicle_watches_by_key() if contractors else {}
     # A watch kept under a name typed before the company was screened, not an
@@ -1745,7 +1748,7 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
         page_key = page_of.get(typed, typed)
         totals = totals_of.get(page_key) or {"contract_count": 0, "obligated": 0.0}
         latest = latest_of.get(page_key)
-        screen = screen_of.get(page_key)
+        state = state_of.get(page_key) or {}
         screened = bool(totals["contract_count"]) or bool(latest)
         # Funds named after it, as last looked up on its page. The page is at
         # `page_key`, so that is where a look was recorded — unless it was
@@ -1764,12 +1767,11 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
                            or company.name or company.key,
             "severity": (latest or {}).get("severity"),
             "score": (latest or {}).get("total_score"),
-            "last_screened": (screen or {}).get("screened_at")
-                             or (latest or {}).get("generated_at"),
+            "last_screened": state.get("screened_at") or (latest or {}).get("generated_at"),
             "obligated": totals["obligated"],
             "contract_count": totals["contract_count"],
             "screened_here": screened,
-            **_unread_of(screen),
+            **_rating_state(state),
             "kind": "contractor",
         })
 
@@ -1835,13 +1837,34 @@ def _scope_progress(store: Store, scope) -> dict:
                       "catching_up": bool(watch.get("backlog"))} if watch else None}
 
 
-def _unread_of(screen: dict | None) -> dict:
-    """For a portfolio row with no finding standing: `unread`, the sources the
-    contractor's last screen could not read — [] for none; None when no screen
-    of it is recorded, or it was recorded before November 2026 without saying.
-    The page says MINIMAL RISK only for a screen that read them all, and NO
-    FINDINGS where the information could not be gathered."""
-    return {"unread": (screen or {}).get("unread")}
+# Why a contractor with no finding standing has none, where it was not screened.
+NOT_SCREENED = ("Not screened yet: its awards are on file, but its filings and the lists "
+                "have not been checked.")
+SOLE_PROPRIETOR = ("Not screened: its registration says it is a sole proprietor, a person, "
+                   "and this tool does not screen people.")
+
+
+def _rating_state(state: dict | None) -> dict:
+    """What a contractor with no finding standing is called (web/app.js
+    ratingTag; the user's words, 15 November 2026): MINIMAL RISK when it was
+    screened and its last screen read every source — one before November 2026
+    did not say, and is taken to have; NO FINDINGS where the information
+    could not be gathered. `unread` names the sources a screen could not read;
+    `not_screened` says why there was no screen (Store.screen_states)."""
+    state = state or {}
+    why = (SOLE_PROPRIETOR if state.get("sole_proprietor")
+           else NOT_SCREENED if not state.get("screened") else "")
+    return {"unread": [] if why else list(state.get("unread") or []), "not_screened": why}
+
+
+def _with_ratings(store: Store, rows: list[dict], key: str = "entity_key") -> list[dict]:
+    """`_rating_state` on each row with no severity, for all of them in one
+    statement."""
+    bare = [r for r in rows if not r.get("severity") and r.get(key)]
+    states = store.screen_states([r[key] for r in bare]) if bare else {}
+    for r in bare:
+        r.update(_rating_state(states.get(r[key])))
+    return rows
 
 
 def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
@@ -1850,6 +1873,7 @@ def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
     scope = _scope_or_400(loaded.scope["id"])
     progress = _scope_progress(store, scope)
     rows = store.scope_rows(scope, SCOPE_PAGE + 1, offset)
+    states = store.screen_states([r["entity_key"] for r in rows[:SCOPE_PAGE]])
     companies = [{
         "entity_key": r["entity_key"], "page_key": r["entity_key"],
         "entity_name": r["entity_name"] or r["entity_key"],
@@ -1858,7 +1882,7 @@ def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
         "obligated": float(r["obligated"] or 0),
         "contract_count": int(r["contract_count"] or 0),
         "screened_here": bool(r["screened_at"] or r["finding_at"]), "kind": "contractor",
-        "unread": decode_unread(r["unread"]),
+        **_rating_state(states.get(r["entity_key"])),
         "cik": None, "latest_raise": None, "funds": None,
     } for r in rows[:SCOPE_PAGE]]
     return {
@@ -3232,6 +3256,8 @@ def search(request: Request, q: str = Query("", max_length=200),
         rows = searches[name](q, limit + 1, offset)
         more[name] = len(rows) > limit
         body[name] = rows[:limit]
+    if "entities" in body:
+        _with_ratings(store, body["entities"])
     if kind == "all" and not q:
         body["contracts"] = []
         more["contracts"] = False
@@ -3338,7 +3364,7 @@ def agency_profile(name: str,
     return {
         "agency": name,
         **store.agency_totals(name),
-        "entities": entities,
+        "entities": _with_ratings(store, entities),
         "entities_offset": entities_offset,
         "entities_more": entities_more,
         "officers": officers,

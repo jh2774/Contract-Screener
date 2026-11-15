@@ -1,7 +1,11 @@
-"""A portfolio's word for a contractor with no finding (the user, 15 November
-2026): [MINIMAL RISK] where its last screen read every source and found
-nothing, [NO FINDINGS] kept for where the information could not be gathered —
-a source that failed or did not answer, or no screen on record that says.
+"""What a contractor with no finding is called (the user, 15 November 2026):
+[MINIMAL RISK] where it was screened and nothing was found — its last screen
+read every source, or was made before screens said, and is taken to have —
+and [NO FINDINGS] kept for where the information could not be gathered: a
+source that failed or did not answer, no screen ever made, or a sole
+proprietor, whom the screen passes over. The same on a portfolio, in search,
+on an agency's page, on the contractor's own page, on the dashboard and in a
+portfolio emailed.
 
 A clean screen saves no finding, so what it read is kept with the screen
 itself (`entity_screens.unread`).
@@ -37,17 +41,31 @@ def test_what_a_screen_could_not_read_is_what_failed_or_went_unanswered():
         "a source left out on purpose is not one that could not be read"
 
 
-def test_the_screen_keeps_what_it_could_not_read(tmp_path):
+def test_where_each_contractor_stands_in_one_statement(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "s.db"), tenant_id="t")
-    store.mark_entity_screened("UEI1", [])
-    store.mark_entity_screened("UEI2", ["SEC filings"])
-    store.mark_entity_screened("UEI3")
-    got = store.screens_by_key(["UEI1", "UEI2", "UEI3", "UEI4"])
-    assert {k: v["unread"] for k, v in got.items()} == {
-        "UEI1": [], "UEI2": ["SEC filings"], "UEI3": None}
-    assert all(v["screened_at"] for v in got.values())
-    store.mark_entity_screened("UEI2", [])
-    assert store.screens_by_key(["UEI2"])["UEI2"]["unread"] == [], "the last screen's word"
+    store.start_run("x", {}, run_id="r1")
+    for key in ("FULL", "PARTLY", "BEFORE", "FOUND", "AWARDS", "SOLE"):
+        store.save_contract(make_contract(award_id=key, piid=key, recipient_uei=key,
+                                          recipient_name=f"{key} LLC"), "r1", key)
+    store.mark_entity_screened("FULL", [])
+    store.mark_entity_screened("PARTLY", ["SEC filings"])
+    store.mark_entity_screened("BEFORE")              # as screens before 15 Nov were kept
+    store.save_finding(finding("FOUND", "low"))       # screened before screens were kept
+    store.mark_entity_screened("SOLE")                # a whole office's run passing it over
+    with store._tx() as c:
+        c.execute("UPDATE contracts SET sole_proprietor='yes' WHERE entity_key='SOLE'")
+
+    reads = []
+    real = Store._read
+    monkeypatch.setattr(Store, "_read",
+                        lambda self, sql, p: reads.append(sql) or real(self, sql, p))
+    got = store.screen_states(["FULL", "PARTLY", "BEFORE", "FOUND", "AWARDS", "SOLE"])
+    assert len(reads) == 1
+    assert {k: (v["screened"], v["sole_proprietor"], v["unread"]) for k, v in got.items()} == {
+        "FULL": (True, False, []), "PARTLY": (True, False, ["SEC filings"]),
+        "BEFORE": (True, False, []), "FOUND": (True, False, []),
+        "AWARDS": (False, False, []), "SOLE": (True, True, [])}
+    assert got["FULL"]["screened_at"] and got["FOUND"]["screened_at"] is None
     store.close()
 
 
@@ -63,7 +81,8 @@ def test_a_whole_office_run_records_what_each_screen_read(tmp_path):
     screener._screen_entity = screen
     screener.run(ScreenOptions(scope=AFWERX.id, months_back=1, max_entities=2,
                                time_budget=600))
-    assert {k: v["unread"] for k, v in store.screens_by_key(["UEI1", "UEI2"]).items()} == said
+    states = store.screen_states(["UEI1", "UEI2"])
+    assert {k: v["unread"] for k, v in states.items()} == said
     store.close()
 
 
@@ -79,7 +98,7 @@ def site(tmp_path, monkeypatch):
     importlib.reload(app_module)
     s = app_module.store_for("acme")
     s.start_run("DoD", {}, run_id="r1")
-    for i, key in enumerate(["FLAGGED", "CLEAN", "PARTLY", "BEFORE", "AWARDS"]):
+    for i, key in enumerate(["FLAGGED", "CLEAN", "PARTLY", "BEFORE", "AWARDS", "SOLE"]):
         s.save_contract(make_contract(award_id=f"A{i}", piid=f"P{i}", recipient_uei=key,
                                       recipient_name=f"{key} LLC"), "r1", key)
     s.save_finding(finding("FLAGGED", "medium", name="FLAGGED LLC"))
@@ -87,45 +106,76 @@ def site(tmp_path, monkeypatch):
     s.mark_entity_screened("CLEAN", [])
     s.mark_entity_screened("PARTLY", ["SEC filings"])
     s.mark_entity_screened("BEFORE")
-    return TestClient(app_module.app), s
+    s.mark_entity_screened("SOLE")
+    with s._tx() as c:
+        c.execute("UPDATE contracts SET sole_proprietor='yes' WHERE entity_key='SOLE'")
+    return TestClient(app_module.app), s, app_module
 
 
-def test_a_portfolio_row_carries_what_its_last_screen_read(site):
-    c, _ = site
-    keys = ["FLAGGED", "CLEAN", "PARTLY", "BEFORE", "AWARDS", "NEVER HEARD OF INC"]
+def rated(rows, key="entity_key"):
+    """{key: what the page will call it}, as app.js ratingTag decides."""
+    def word(r):
+        if r.get("severity"):
+            return r["severity"]
+        return "no findings" if r["not_screened"] or r["unread"] else "minimal risk"
+    return {r[key]: word(r) for r in rows}
+
+
+EXPECTED = {"FLAGGED": "medium", "CLEAN": "minimal risk", "PARTLY": "no findings",
+            "BEFORE": "minimal risk", "AWARDS": "no findings", "SOLE": "no findings"}
+
+
+def test_a_portfolio_calls_each_what_it_is(site):
+    c, _, app_module = site
+    keys = [*EXPECTED, "NEVER HEARD OF INC"]
     pkey = c.post("/v1/portfolio/key", headers=AUTH,
                   json={"name": "p", "companies": keys}).json()["key"]
-    rows = {r["entity_key"]: r for r in
-            c.post("/v1/portfolio", headers=AUTH, json={"key": pkey}).json()["companies"]}
-    assert rows["FLAGGED"]["severity"] == "medium"
-    assert rows["CLEAN"]["severity"] is None and rows["CLEAN"]["unread"] == []
-    assert rows["PARTLY"]["unread"] == ["SEC filings"]
-    assert rows["BEFORE"]["unread"] is None, "recorded before the screen said"
-    assert rows["AWARDS"]["screened_here"] and rows["AWARDS"]["unread"] is None, \
-        "awards on file, no screen of it"
-    assert not rows["NEVER HEARD OF INC"]["screened_here"]
-    assert rows["CLEAN"]["last_screened"], "a clean screen has a date too"
+    rows = c.post("/v1/portfolio", headers=AUTH, json={"key": pkey}).json()["companies"]
+    by_key = {r["entity_key"]: r for r in rows}
+    assert rated([r for r in rows if r["entity_key"] in EXPECTED]) == EXPECTED
+    assert by_key["PARTLY"]["unread"] == ["SEC filings"]
+    assert by_key["AWARDS"]["not_screened"] == app_module.NOT_SCREENED
+    assert by_key["SOLE"]["not_screened"] == app_module.SOLE_PROPRIETOR
+    assert not by_key["NEVER HEARD OF INC"]["screened_here"]
+    assert by_key["CLEAN"]["last_screened"], "a clean screen has a date too"
 
 
-def test_a_whole_office_portfolio_carries_it_too(site):
-    c, _ = site
-    s = site[1]
+def test_a_whole_office_portfolio_calls_them_the_same(site):
+    c, s, _ = site
     s.start_run("x", {}, run_id="r2")
     s.save_contract(award("B1", "OFFICE CLEAN", "OFF1"), "r2", "OFF1")
     s.save_contract(award("B2", "OFFICE PARTLY", "OFF2"), "r2", "OFF2")
-    s.mark_entity_screened("OFF1", [])
+    s.mark_entity_screened("OFF1")
     s.mark_entity_screened("OFF2", ["SAM.gov exclusions"])
     key = portfolio_keys.encode(portfolio_keys.from_scope(AFWERX))
-    rows = {r["entity_key"]: r for r in
-            c.post("/v1/portfolio", headers=AUTH, json={"key": key}).json()["companies"]}
-    assert rows["OFF1"]["unread"] == [] and rows["OFF2"]["unread"] == ["SAM.gov exclusions"]
+    rows = c.post("/v1/portfolio", headers=AUTH, json={"key": key}).json()["companies"]
+    assert rated(rows) == {"OFF1": "minimal risk", "OFF2": "no findings"}
+
+
+def test_search_an_agency_and_the_contractors_page_call_them_the_same(site):
+    c, _, _ = site
+    found = c.get("/v1/search", params={"q": "llc", "kind": "entity", "limit": 20},
+                  headers=AUTH).json()["entities"]
+    assert rated(found) == EXPECTED
+    agency = c.get("/v1/agencies/Department%20of%20Defense", headers=AUTH).json()["entities"]
+    assert rated(agency) == EXPECTED
+    for key, word in EXPECTED.items():
+        page = c.get(f"/v1/entities/{key}", headers=AUTH).json()
+        if page["latest_finding"]:
+            assert page["rating"] is None and word == "medium"
+        else:
+            assert rated([{**page["rating"], "entity_key": key}])[key] == word, key
 
 
 def test_the_emailed_portfolio_says_the_same():
-    base = {"entity_name": "ACME LLC", "kind": "contractor", "screened_here": True}
+    base = {"entity_name": "ACME LLC", "kind": "contractor", "screened_here": True,
+            "unread": [], "not_screened": ""}
     assert _line({**base, "severity": "medium"}) == "ACME LLC — medium"
-    assert _line({**base, "unread": []}) == "ACME LLC — minimal risk"
+    assert _line(base) == "ACME LLC — minimal risk"
     assert _line({**base, "unread": ["SEC filings"]}) == \
         "ACME LLC — no findings: its last screen could not read SEC filings"
-    assert _line({**base, "unread": None}).startswith("ACME LLC — no findings: ")
+    assert _line({**base, "not_screened": "Not screened yet: nothing read."}) == \
+        "ACME LLC — no findings. Not screened yet: nothing read."
+    assert _line({"entity_name": "ACME LLC", "screened_here": True}) == \
+        "ACME LLC — no findings", "a row that does not say is not called minimal risk"
     assert _line({**base, "screened_here": False}) == "ACME LLC — not screened on this site yet"

@@ -98,6 +98,29 @@ const sevClass = (s) => (SEVERITIES.includes(s) ? `sev-${s}` : "sev-none");
 const sevTag = (s) =>
   `<span class="sev ${sevClass(s)}">${esc(s || "no findings")}</span>`;
 
+/* A contractor's rating, wherever one is listed. With no finding standing,
+ * [MINIMAL RISK] says it was screened and its last screen read every source
+ * and found nothing at or above the threshold; [NO FINDINGS] is kept for
+ * where the information could not be gathered — a source that failed or did
+ * not answer (written under it), or no screen: never made, or a sole
+ * proprietor passed over. Why is on hover. The API gives each such row
+ * `unread` and `not_screened` (app.py _rating_state); a row without them
+ * keeps the plain [NO FINDINGS]. */
+function ratingTag(r) {
+  if (!r) return sevTag(null);
+  if (r.severity) return sevTag(r.severity);
+  if (r.unread === undefined) return sevTag(null);
+  const unread = (r.unread || []).map((s) => s.replace(/^The /, "the "));
+  if (!r.not_screened && !unread.length) {
+    return `<span class="sev sev-minimal" title="Screened: every source was read and nothing
+      was found at or above the threshold">minimal risk</span>`;
+  }
+  const why = r.not_screened || `Its last screen could not read: ${unread.join("; ")}.`;
+  return `<span class="sev sev-none" title="${esc(why)}">no findings</span>${unread.length
+    ? `<div class="muted" style="font-size:12px">couldn’t read: ${esc(unread.join("; "))}</div>`
+    : ""}`;
+}
+
 const linkEntity = (key, name) =>
   `<a href="#/entity/${encodeURIComponent(key)}">${esc(name || key)}</a>`;
 
@@ -924,7 +947,7 @@ function entitiesTable(entities, opts = {}) {
       (e) => `<tr>
         <td>${linkEntity(e.entity_key, e.entity_name)}
           ${e.foreign_owned ? '<span class="pill warn">foreign owned</span>' : ""}</td>
-        <td>${sevTag(e.severity)}</td>
+        <td>${ratingTag(e)}</td>
         <td class="num">${esc(num(e.contract_count))}</td>
         <td class="num">${esc(money(e.obligated))}</td>
         ${showScreened ? `<td class="muted">${esc(day(e.last_screened))}</td>` : ""}
@@ -1411,7 +1434,7 @@ async function viewMyDashboard() {
         <thead><tr><th>Contractor</th><th>Latest severity</th><th>You opened it</th></tr></thead>
         <tbody>${act.companies.map((c) => `<tr>
           <td>${linkEntity(c.key, c.name)}</td>
-          <td>${c.severity ? sevTag(c.severity) : '<span class="muted">nothing found yet</span>'}</td>
+          <td>${ratingTag(c)}</td>
           <td>${day(c.at)}</td></tr>`).join("")}</tbody>
       </table></div>
     </div>` : ""}
@@ -1824,7 +1847,7 @@ async function viewEntity(key, params) {
     <div class="page-head">
       <h1>${esc(e.name || key)}</h1>
       <div class="sub">
-        ${f ? sevTag(f.severity) + ` score ${esc((f.total_score ?? 0).toFixed ? f.total_score.toFixed(1) : f.total_score)}` : sevTag(null)}
+        ${f ? sevTag(f.severity) + ` score ${esc((f.total_score ?? 0).toFixed ? f.total_score.toFixed(1) : f.total_score)}` : ratingTag(d.rating)}
         ${f && f.current_rules === false
           ? ' <span class="muted">(made under earlier screening rules: screen it again for '
             + "today's)</span>" : ""}
@@ -4019,25 +4042,11 @@ async function viewScope(id) {
   };
 }
 
-/* A contractor's rating on a portfolio. With no finding standing, [MINIMAL
- * RISK] says its last screen read every source and found nothing at or above
- * the threshold. [NO FINDINGS] is kept for when the information could not be
- * gathered: a source failed or did not answer, or no screen on record here
- * says every source was read (those before November 2026 did not). Why is on
- * hover, and written under it when a source failed. */
+/* A portfolio row: a company with no awards or finding here is not screened
+ * here; any other is rated as everywhere else. */
 function portfolioRating(r) {
   if (!r.screened_here) return '<span class="pill">not screened here</span>';
-  if (r.severity) return sevTag(r.severity);
-  const unread = Array.isArray(r.unread) ? r.unread.map((s) => s.replace(/^The /, "the ")) : null;
-  if (unread && !unread.length) {
-    return `<span class="sev sev-minimal" title="Its last screen read every source and found
-      nothing at or above the threshold">minimal risk</span>`;
-  }
-  const why = unread ? `Its last screen could not read: ${unread.join("; ")}.`
-    : "No screen recorded here says every source was read. Its next screen will.";
-  return `<span class="sev sev-none" title="${esc(why)}">no findings</span>${unread
-    ? `<div class="muted" style="font-size:12px">couldn’t read: ${esc(unread.join("; "))}</div>`
-    : ""}`;
+  return ratingTag(r);
 }
 
 function portfolioTable(companies, removable = true) {
