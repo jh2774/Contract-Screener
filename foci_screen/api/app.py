@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -3305,10 +3306,14 @@ def search(request: Request, q: str = Query("", max_length=200),
 
 
 @app.get("/v1/overview", tags=["search"])
-def overview(store: Store = Depends(tenant_store)) -> dict:
+def overview(store: Store = Depends(tenant_store),
+             admin: bool = Depends(is_admin)) -> dict:
     """Everything the dashboard charts, in one call."""
+    totals = store.totals()
+    if _visitor(admin):
+        totals["notices_pending"] = 0        # a visitor is shown no notices, nor their count
     return {
-        "totals": store.totals(),
+        "totals": totals,
         "severity": store.severity_counts(),
         # Every contractor, by what its row is called anywhere on the site.
         "ratings": store.rating_counts(),
@@ -3713,16 +3718,39 @@ def create_watchlist(body: WatchlistRequest,
             "policy_override": override, "policy": policy.to_dict(), "notes": notes}
 
 
+def _visitor(admin: bool) -> bool:
+    """Someone on a public site with no account and no key the site knows.
+    They share the site's own workspace, so what its owner keeps there — its
+    watchlists, the notices drafted for its reviewers — is not theirs to be
+    shown: a first visit found the owner's AFWERX watch and its notices on
+    pages that read as the visitor's own (November 2026)."""
+    return cfg.public and not admin
+
+
+_WATCHLIST_ID = re.compile(r"^[0-9a-f]{6,32}$")
+
+
 @app.get("/v1/watchlists", tags=["watchlists"])
-def list_watchlists(store: Store = Depends(tenant_store)) -> dict:
+def list_watchlists(mine: str = Query("", max_length=2000),
+                    store: Store = Depends(tenant_store),
+                    admin: bool = Depends(is_admin)) -> dict:
+    """The workspace's watchlists. A visitor (`_visitor`) is shown only those
+    whose ids they name in `mine` — the ones their own browser made and kept
+    the ids of, comma-separated — so someone who has never been here sees none.
+    Accounts and key holders see their workspace's, as before."""
     tenant_policy = store.screening_policy()
     rows = store.list_watchlists()
+    visitor = _visitor(admin)
+    if visitor:
+        own = {i for i in (x.strip().lower() for x in mine.split(",")[:50])
+               if _WATCHLIST_ID.match(i)}
+        rows = [r for r in rows if r["watchlist_id"] in own]
     for r in rows:
         r["params"] = _json(r.get("params"))
         override = _json(r.pop("policy", None)) or {}
         r["policy_override"] = override
         r["policy"] = screening.merge(tenant_policy, override)[0].to_dict()
-    return {"watchlists": rows}
+    return {"watchlists": rows, "visitor": visitor}
 
 
 @app.put("/v1/watchlists/{watchlist_id}/policy", tags=["watchlists"])
@@ -3810,13 +3838,18 @@ def list_notices(status: str = Query("", pattern=NOTICE_STATUS),
                  store: Store = Depends(tenant_store),
                  admin: bool = Depends(is_admin),
                  trusted: bool = Depends(vouched)) -> dict:
-    notices = store.list_notices(status=status, limit=limit)
+    """The workspace's notices, for the people who review them. A visitor
+    (`_visitor`) is shown none: they are drafts to federal officials about
+    named companies, waiting on the site's own reviewers."""
+    visitor = _visitor(admin)
+    notices = [] if visitor else store.list_notices(status=status, limit=limit)
     sends = store.notice_sends([n["notice_id"] for n in notices])
     return {"notices": [_shown_notice(store, n, sends.get(n["notice_id"], []), admin)
                         for n in notices],
             "sending": {k: v for k, v in _notice_state(trusted or not admin).items()
                         if admin or k != "detail"},
-            "reply_to": bool(Mailer(cfg).reply_to), "can_decide": admin}
+            "reply_to": bool(Mailer(cfg).reply_to), "can_decide": admin,
+            "visitor": visitor}
 
 
 def _shown_notice(store: Store, notice: dict, sends: list[dict], admin: bool) -> dict:
@@ -3839,8 +3872,9 @@ def _shown_notice(store: Store, notice: dict, sends: list[dict], admin: bool) ->
 # Declared before /v1/notices/{notice_id}: routes match in definition order, and
 # the bare parameter would otherwise capture "abc123.eml" as an id and 404.
 @app.get("/v1/notices/{notice_id}.eml", tags=["notices"])
-def download_notice(notice_id: str, store: Store = Depends(tenant_store)) -> Response:
-    notice = store.get_notice(notice_id)
+def download_notice(notice_id: str, store: Store = Depends(tenant_store),
+                    admin: bool = Depends(is_admin)) -> Response:
+    notice = None if _visitor(admin) else store.get_notice(notice_id)
     if notice is None:
         raise HTTPException(404, "No such notice.")
     msg = render_notice.message_from_notice(notice, sender=cfg.gmail_sender)
@@ -3853,7 +3887,8 @@ def download_notice(notice_id: str, store: Store = Depends(tenant_store)) -> Res
 @app.get("/v1/notices/{notice_id}", tags=["notices"])
 def get_notice(notice_id: str, store: Store = Depends(tenant_store),
                admin: bool = Depends(is_admin)) -> dict:
-    notice = store.get_notice(notice_id)
+    # As the list has it: a visitor is shown no notice, by its id either.
+    notice = None if _visitor(admin) else store.get_notice(notice_id)
     if notice is None:
         raise HTTPException(404, "No such notice.")
     return _shown_notice(store, notice, store.notice_sends([notice_id]).get(notice_id, []),

@@ -3447,8 +3447,13 @@ async function viewNotices() {
 
   if (!d.notices.length) {
     view.innerHTML = `<div class="page-head"><h1>Notices</h1></div>
-      <div class="card"><div class="empty">No notices yet. What raises one is set
-      on the <a href="#/screening">Screening</a> page.</div></div>`;
+      <div class="card"><div class="empty">${d.visitor
+        ? `Notices are drafts to contracting officers, shown to the people who review
+           them. <a href="#" class="open-account">Sign in or make an account</a> to see
+           the ones your own screens raise.`
+        : `No notices yet. What raises one is set
+      on the <a href="#/screening">Screening</a> page.`}</div></div>`;
+    wireOpenAccount();
     return;
   }
 
@@ -4082,6 +4087,7 @@ async function viewScope(id) {
       runScreenInRequest(r.run);
       if (account && r.account) account = r.account;
       else await rememberPortfolioKey(r.portfolio_key);
+      rememberWatchlist(r.watchlist_id);       // so a visitor's Watchlists page lists it
       if (r.alerts && r.alerts.subscription) rememberAlertListId(r.alerts.subscription.subscription_id);
       location.hash = "#/portfolio";
     } catch (e) {
@@ -5466,9 +5472,39 @@ function readWatchlistPolicy(form) {
   return override;
 }
 
+/* The watchlists this browser made, for a visitor with no account: the site
+ * shows a visitor only the ones whose ids they hold, so someone who has never
+ * been here finds the page empty rather than listing the site owner's. An
+ * account or the admin key is shown its workspace's whatever is kept here. */
+const WATCHLISTS_STORAGE = "foci.watchlists";
+
+function myWatchlistIds() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(WATCHLISTS_STORAGE) || "[]");
+    return Array.isArray(kept) ? kept.filter((i) => /^[0-9a-f]{6,32}$/.test(i)) : [];
+  } catch { return []; }
+}
+
+function rememberWatchlist(id) {
+  if (!id) return;
+  try {
+    const kept = [...new Set([id, ...myWatchlistIds()])].slice(0, 50);
+    localStorage.setItem(WATCHLISTS_STORAGE, JSON.stringify(kept));
+  } catch { /* it still exists on the site; an account keeps it in view */ }
+}
+
+/* "Sign in or make an account" inside a page's text: opens the account dialog. */
+function wireOpenAccount() {
+  view.querySelectorAll("a.open-account").forEach((a) => {
+    a.onclick = (e) => { e.preventDefault(); openAccountDialog(); };
+  });
+}
+
 async function viewWatchlists(notes) {
   setBusy("Loading watchlists…");
-  const [d, pol] = await Promise.all([api("/v1/watchlists"), api("/v1/policy")]);
+  const mine = myWatchlistIds();
+  const [d, pol] = await Promise.all([
+    api(`/v1/watchlists${mine.length ? `?mine=${mine.join(",")}` : ""}`), api("/v1/policy")]);
   const cat = pol.catalogue;
   const lists = d.watchlists || [];
 
@@ -5506,7 +5542,9 @@ async function viewWatchlists(notes) {
         <thead><tr><th>Name</th><th>Screens</th><th>Last run</th><th>Policy</th><th></th></tr></thead>
         <tbody>${rows}</tbody></table>`
         : `<div class="empty">No watchlists yet. Add one below and it joins the
-           nightly sweep.</div>`}
+           nightly sweep.${d.visitor ? ` Without an account, the ones you add are
+           kept in view by this browser; <a href="#" class="open-account">sign in or
+           make an account</a> to keep them anywhere.` : ""}</div>`}
     </div>
 
     <form id="wl-new" class="card">
@@ -5535,6 +5573,7 @@ async function viewWatchlists(notes) {
       <div class="actions"><button type="submit" class="primary">Add watchlist</button></div>
     </form>`;
 
+  wireOpenAccount();
   view.querySelectorAll(".wl-actions button").forEach((b) => {
     b.onclick = async () => {
       const id = b.dataset.id;
@@ -5604,6 +5643,7 @@ async function viewWatchlists(notes) {
     }
     try {
       const r = await apiPost("/v1/watchlists", body);
+      rememberWatchlist(r.watchlist_id);
       viewWatchlists(r.notes);
     } catch (err) {
       showError(err);

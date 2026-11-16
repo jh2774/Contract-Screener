@@ -215,7 +215,10 @@ def test_health_and_the_page_say_where_notices_go(site, monkeypatch):
     assert d["can_decide"] is True and d["reply_to"] is False
 
 
-def test_visitors_see_where_copies_went_masked(site, monkeypatch):
+def test_visitors_see_no_notices_and_so_nowhere_a_copy_went(site, monkeypatch):
+    """Until 16 November 2026 a visitor to a public site read the notices with
+    the private addresses masked. They are now shown none (test_visitor_views):
+    nothing of where a copy went, masked or not, reaches them."""
     Post(monkeypatch)
     c, _, store = site(FOCI_PUBLIC="true", FOCI_API_KEYS="default:secret-key",
                        NOTICES_SEND="true")
@@ -224,10 +227,8 @@ def test_visitors_see_where_copies_went_masked(site, monkeypatch):
 
     seen = c.get("/v1/notices").json()
     assert seen["can_decide"] is False and "detail" not in seen["sending"]
-    [n] = seen["notices"]
-    assert n["recipient"] == KO, "the officer's address is public record"
-    assert ME not in str(n) and "r•••@concord.example" in str(n)
-    assert n["sends"][1]["sent_by"] == "api-key:default"
+    assert seen["notices"] == [] and ME not in str(seen)
+    assert c.get(f"/v1/notices/{notice_id}").status_code == 404
 
     full = c.get("/v1/notices", headers=AUTH).json()["notices"][0]
     assert full["sends"][1]["recipient"] == ME
