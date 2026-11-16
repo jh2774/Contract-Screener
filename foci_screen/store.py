@@ -3964,6 +3964,21 @@ class Store:
             r["severity"] = (latest.get(r["entity_key"]) or {}).get("severity")
         return rows
 
+    def agencies_named(self, spellings: list[str]) -> list[dict]:
+        """(agency, sub_agency, contractors) of the awards whose agency or
+        sub-agency is one of `spellings` exactly, ignoring case, most
+        contractors first: what a name typed for a whole agency stands for."""
+        wanted = list(dict.fromkeys(s.strip().lower() for s in spellings if s.strip()))
+        if not wanted:
+            return []
+        marks = ",".join("?" * len(wanted))
+        return self._query(
+            f"SELECT agency, sub_agency, COUNT(DISTINCT entity_key) AS contractors"
+            f" FROM contracts WHERE tenant_id=? AND (LOWER(agency) IN ({marks})"
+            f" OR LOWER(sub_agency) IN ({marks})) GROUP BY agency, sub_agency"
+            f" ORDER BY COUNT(DISTINCT entity_key) DESC, agency, sub_agency",
+            (self.tenant_id, *wanted, *wanted))
+
     def entity_keys_for_agency(self, name: str) -> list[str]:
         """Every contractor under an agency, for watching them all at once."""
         return [r["entity_key"] for r in self._query(

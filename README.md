@@ -1101,6 +1101,11 @@ contractor, or a contractor being flagged under the screening policy — the lis
 with every new item: what changed, what it is, and where to look. **No analysis**; the reader
 decides.
 
+* **Only items rated HIGH or CRITICAL are emailed** (`alerts.EMAIL_MIN_SEVERITY`, set in
+  November 2026 after a MEDIUM flag on a large prime reached an office's inbox as noise).
+  Lower-rated changes — a MEDIUM or LOW flag, a new fund at a firm, a raise at home — stay on
+  the contractor's or firm's page, are not marked as sent, and go out if later rated higher.
+
 * Everything already known when a list is saved is treated as sent, so the first email is about
   something that happens *next*, not the firm's history presented as news.
 * Each item goes to each list once. A failed send is retried next time.

@@ -94,7 +94,7 @@ def test_the_same_evidence_in_three_passages_is_one_point(store):
     flagged(store, [signal("FOCI-MENTION-01", "medium",
                            "China named in sec_edgar document (no transaction identified)",
                            f"passage {i} names China", score=10.0 - i) for i in range(3)],
-            severity="medium")
+            severity="high")      # emailed: only HIGH and CRITICAL are, since 16 Nov 2026
     body = email(store, sid)["body_text"]
     assert body.count("• [MEDIUM] China named in an SEC filing") == 1
     assert "Also found in 2 other passages" in body

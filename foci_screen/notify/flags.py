@@ -443,9 +443,9 @@ INTRO = ("Each flag is a lead to check, not a finding of wrongdoing. Under each 
          "where there is text, what changed, why it counts, and the document to open.")
 
 # What the ratings mean, for a reader who has not met the screen before.
-RATINGS = ("Ratings: CRITICAL and HIGH — strong evidence, worth checking soon; "
-           "MEDIUM — worth a look; LOW — kept on the record, usually nothing to do; "
-           "INFO — a routine change, for information.")
+RATINGS = ("Ratings: CRITICAL and HIGH — strong evidence, worth checking soon. Only "
+           "these are emailed; MEDIUM and LOW flags stay on the site, on each "
+           "contractor's page.")
 
 
 def text_body(name: str, items: list[dict], footer: str) -> str:

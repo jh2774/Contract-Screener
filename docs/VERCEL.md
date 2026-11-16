@@ -403,7 +403,8 @@ and is now "CHN""). A change to a Form ADV or Form D says what changed in its ow
 The rating is the screen's own, CRITICAL to LOW. A change to a filing that the screen does not
 rate itself (a new Form ADV fund, a Form D) is rated from how much it matters for foreign
 ownership; one of little weight, such as "filed an updated Form ADV", is an **UPDATE**, marked
-INFO. "Not fully checked" lists every source that could not be read for that contractor, so a
+INFO. **Only HIGH and CRITICAL items are emailed**; the rest stay on the site, on the
+contractor's or firm's page. "Not fully checked" lists every source that could not be read for that contractor, so a
 clean result is never confused with an unread one; the contractor's page has the same list.
 
 A contractor whose awards go to a subsidiary is screened on its parent's SEC filings when the

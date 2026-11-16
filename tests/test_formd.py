@@ -398,6 +398,8 @@ def confirm(store, key="UEI777", cik=CIK):
 
 
 def test_a_raise_after_subscribing_is_emailed_with_where_to_look(store):
+    """A raise from abroad is rated HIGH and emailed. (Since 16 November 2026
+    only HIGH and CRITICAL are: one at home is MEDIUM — the test below.)"""
     confirm(store)
     formd = FakeFormD()
     first = filing("0004400123-26-000001", "2026-03-10")
@@ -406,7 +408,8 @@ def test_a_raise_after_subscribing_is_emailed_with_where_to_look(store):
 
     sid = subscribe(store, ["UEI777"])
     formd.current[CIK] = issuer(first, filing("0004400123-26-000002", "2026-09-01",
-                                              sold="45000000", investors="19"))
+                                              sold="45000000", investors="19", code="E9",
+                                              desc="CAYMAN ISLANDS", city="George Town"))
     result = alerts.run_alerts(store, FakeAdv(), Mailer(FakeCfg()),
                                "https://site.example", formd=formd)
     assert result["companies_checked"] == 1
@@ -417,6 +420,25 @@ def test_a_raise_after_subscribing_is_emailed_with_where_to_look(store):
     assert "Where to look: Form D, Item 13" in body
     assert "xslFormDX01/primary_doc.xml" in body
     assert "https://site.example/#/entity/UEI777" in body
+
+
+def test_a_raise_at_home_is_kept_on_the_site_not_emailed(store):
+    """MEDIUM: under the bar for an email (alerts.EMAIL_MIN_SEVERITY). Not
+    marked as said, so it is still there to send should the bar come down."""
+    confirm(store)
+    formd = FakeFormD()
+    first = filing("0004400123-26-000001", "2026-03-10")
+    formd.current[CIK] = issuer(first)
+    alerts.refresh_issuers(store, formd, [CIK])
+    sid = subscribe(store, ["UEI777"])
+    formd.current[CIK] = issuer(first, filing("0004400123-26-000002", "2026-09-01",
+                                              sold="45000000", investors="19"))
+    result = alerts.run_alerts(store, FakeAdv(), Mailer(FakeCfg()), formd=formd)
+    assert result["emails"][0]["status"] == "nothing new"
+    assert result["emails"][0]["below_bar"] == 1
+    assert store.alert_deliveries(sid) == []
+    held = alerts.pending_items(store, store.alert_subscription(sid), "")
+    assert [i["severity"] for i in held] == ["medium"], "not marked as sent"
 
 
 def test_an_unreviewed_name_match_is_neither_checked_nor_emailed(store):
@@ -484,7 +506,9 @@ def test_a_portfolio_of_names_is_alerted_like_any_other(store):
     alerts.refresh_issuers(store, formd, [CIK])
 
     sid = subscribe(store, [NAME])               # the portfolio holds the typed name
-    formd.current[CIK] = issuer(first, filing("0004400123-26-000002", "2026-09-01"))
+    formd.current[CIK] = issuer(first, filing("0004400123-26-000002", "2026-09-01",
+                                              code="E9", desc="CAYMAN ISLANDS",
+                                              city="George Town"))
     store.start_run("DoD", {}, run_id="r1")
     store.create_notice(run_id="r1", entity_key="UEI777", entity_name=NAME,
                         severity="high", recipient="x@mail.mil", officer_confidence="high",

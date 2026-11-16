@@ -1825,6 +1825,24 @@ def _scope_or_400(text: str):
         raise HTTPException(400, str(exc)) from exc
 
 
+def _agency_scope(store: Store, text: str):
+    """The agency, or sub-agency within its department, that the awards on
+    file name `text` exactly — or a nickname for (aliases.expand_agency) —
+    as a scope; None if none does. A sub-agency's name wins over a
+    department's, as the agency page has it."""
+    spellings = aliases.expand_agency(text)
+    rows = store.agencies_named(spellings)
+    wanted = set(spellings)
+    for row in rows:                          # most contractors first
+        if (row.get("sub_agency") or "").lower() in wanted:
+            sub = row["sub_agency"] if row["sub_agency"] != row["agency"] else ""
+            return scopes_mod.Scope("agency", (row["agency"], sub))
+    for row in rows:
+        if (row.get("agency") or "").lower() in wanted:
+            return scopes_mod.Scope("agency", (row["agency"], ""))
+    return None
+
+
 def _scope_watch(store: Store, scope) -> dict | None:
     """This workspace's watch on a scope, if it has one."""
     for row in store.list_watchlists():
@@ -1926,7 +1944,16 @@ def lookup_scope(q: str = Query(..., min_length=2, max_length=300),
                  store: Store = Depends(tenant_store)) -> dict:
     """An office or agency, by name or code, and how far this workspace has got
     with it — what the page shows before anyone starts watching it."""
-    scope = _scope_or_400(q)
+    try:
+        scope = scopes_mod.parse(q)
+    except scopes_mod.ScopeError as exc:
+        # An agency by the name its awards give it, or a nickname for one
+        # ("Army", "Department of the Navy"): until November 2026 only the
+        # Air Force's two offices had names here, and "Department of the
+        # Army" — on the site's own agency list — was "not a scope".
+        scope = _agency_scope(store, q)
+        if scope is None:
+            raise HTTPException(400, str(exc)) from exc
     key = portfolio_keys.encode(portfolio_keys.from_scope(scope))
     return {"scope": scope.to_dict(), "progress": _scope_progress(store, scope),
             "portfolio_key": key}

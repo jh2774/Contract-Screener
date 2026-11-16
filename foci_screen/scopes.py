@@ -140,8 +140,10 @@ def parse(text: str) -> Scope:
         return Scope("agency", (agency.strip(), sub.strip()))
     if OFFICE_CODE.match(raw.upper()) and any(ch.isdigit() for ch in raw):
         return Scope("offices", (raw.upper(),))
-    raise ScopeError("Not a scope this site knows: name an office code such as FA8649, "
-                     "AFWERX, AFRL, or an agency.")
+    raise ScopeError("Not an office or agency this site can find. Name an office by its "
+                     "six-character code (such as W912DY, N00019 or FA8650), AFWERX or "
+                     "AFRL, or an agency as its awards name it (such as Department of the "
+                     "Army).")
 
 
 def suggest(q: str) -> list[Scope]:
@@ -198,8 +200,11 @@ def month_range(month: str) -> tuple[str, str]:
 #      when the contractor's name says more than the registrant's own
 #      ("AETERNUM, LLC" is not "Aeternum Health, Inc."'s subsidiary for being
 #      named in its filings: every one of them names "Aeternum")
+#   8  16 Nov 2026: an 8-K's Item 2.03 (a new debt) weighed as Item 1.01 is — a
+#      reason to look, not a conclusion — so a large company's routine notes
+#      are no longer a MEDIUM flag on every subsidiary that holds an award
 # Once a version is deployed, a further change takes the next number.
-RULES_VERSION = 7
+RULES_VERSION = 8
 
 
 def rescreen_before(days: int = 30, now: datetime | None = None) -> str:

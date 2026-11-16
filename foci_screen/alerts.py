@@ -53,6 +53,20 @@ from .notify.mailer import Mailer
 
 log = logging.getLogger("foci.alerts")
 
+# What an alert email carries: HIGH and CRITICAL only (the user, 16 November
+# 2026). A MEDIUM flag on Boeing Aerospace Operations — its parent's routine
+# 8-K about new debt — reached AFWERX's inbox, and its reader found it "too
+# large and low signal to noise". Everything below the bar stays on the site,
+# on the contractor's page and in the review queue; it is never marked as said,
+# so a flag that is later rated higher still goes out.
+EMAIL_MIN_SEVERITY = "high"
+
+
+def worth_emailing(item: dict) -> bool:
+    """Whether an alert item is rated at or above EMAIL_MIN_SEVERITY."""
+    rating = _as_flag(item).get("severity") or "info"
+    return flags.rank(rating) <= flags.rank(EMAIL_MIN_SEVERITY)
+
 FOOTER = (
     "You are receiving this because your address was added to the \"{name}\" alert "
     "list in Contract Screener. {stop}\n\n"
@@ -544,10 +558,13 @@ def run_alerts(store, adv: AdvConnector, mailer: Mailer, base_url: str = "",
                "companies": companies, "funds": funds,
                "managers_checked": len(managed), "managers": managed, "emails": []}
     for s in subscriptions:
-        items = pending_items(store, s, base_url)
+        found = pending_items(store, s, base_url)
+        items = [i for i in found if worth_emailing(i)]
         store.touch_alert_subscription(s["subscription_id"])
         if not items:
-            summary["emails"].append({"subscription": s["name"], "status": "nothing new"})
+            summary["emails"].append({
+                "subscription": s["name"], "status": "nothing new",
+                **({"below_bar": len(found)} if found else {})})
             continue
         # Only to addresses that agreed, less anyone who left. With nobody,
         # nothing is marked as said: whoever confirms first hears what changed

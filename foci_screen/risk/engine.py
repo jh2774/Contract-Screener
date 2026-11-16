@@ -999,9 +999,15 @@ EIGHT_K_ITEMS = {
     "2.01": ("IP_TRANSFER", 1.5, "Completion of Acquisition or Disposition of Assets",
              "Assets changed hands. Confirm whether any technical data, software "
              "or patents relied on for contract performance moved with them."),
-    "2.03": ("IP_COLLATERAL", 1.4, "Creation of a Direct Financial Obligation",
-             "The registrant took on a direct financial obligation. Secured "
-             "facilities of this kind frequently carry an all-assets lien that "
+    # Weighed as 1.01 is (November 2026): the item code says only that a debt
+    # was taken on — a bond issue, a bank line, a lease — not that anything was
+    # pledged for it, and at 1.4 Boeing's routine notes were a MEDIUM flag on
+    # every Boeing subsidiary holding an award.
+    "2.03": ("IP_COLLATERAL", 0.7, "Creation of a Direct Financial Obligation",
+             "The registrant took on a direct financial obligation. Low weight on its "
+             "own — most are unsecured notes or ordinary bank credit — so it warrants a "
+             "look at whether the debt is secured, and on what, rather than a "
+             "conclusion. A secured facility can carry an all-assets lien that "
              "captures the patent estate."),
     "2.04": ("IP_COLLATERAL", 1.3, "Triggering Event Accelerating a Financial Obligation",
              "An acceleration or default event was reported, which brings any "

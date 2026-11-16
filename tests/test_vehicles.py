@@ -538,7 +538,10 @@ def test_a_new_fund_is_emailed_once_with_where_to_look(store):
 
     new = row(7, "9000007", "Northwind Co-Invest III LLC", "")
     edgar, filed = a_week_of_edgar([new, row(8, "9100000", "Southwind Fund LLC", "")])
-    edgar.facts[new["accession"]] = facts(sold=12_000_000, investors=40)
+    # Set up abroad: HIGH, so emailed (only HIGH and CRITICAL are, since
+    # 16 November 2026; one at home is MEDIUM — the test below).
+    edgar.facts[new["accession"]] = facts(sold=12_000_000, investors=40,
+                                          place="George Town, CAYMAN ISLANDS", abroad=True)
 
     result = alerts.run_alerts(store, FakeAdv(), Mailer(FakeCfg()), "https://site.example",
                                vehicles=edgar)
@@ -559,6 +562,20 @@ def test_a_new_fund_is_emailed_once_with_where_to_look(store):
     again = alerts.run_alerts(store, FakeAdv(), Mailer(FakeCfg()), vehicles=edgar)
     assert again["emails"][0]["status"] == "nothing new"
     assert len(store.alert_deliveries(sid)) == 1
+
+
+def test_a_fund_at_home_is_kept_on_the_site_not_emailed(store):
+    store.save_vehicle_watch("UEI777", phrase="Northwind", watching=True)
+    since(store, "UEI777", TODAY - timedelta(days=30))
+    sid = subscribe(store, ["UEI777"])
+    list_made_on(store, sid, TODAY - timedelta(days=20))
+    new = row(7, "9000007", "Northwind Co-Invest III LLC", "")
+    edgar, _ = a_week_of_edgar([new])
+    edgar.facts[new["accession"]] = facts(sold=12_000_000, investors=40)
+    result = alerts.run_alerts(store, FakeAdv(), Mailer(FakeCfg()), vehicles=edgar)
+    assert result["emails"][0]["status"] == "nothing new"
+    assert result["emails"][0]["below_bar"] == 1
+    assert store.alert_deliveries(sid) == []
 
 
 def test_a_list_does_not_get_what_was_filed_before_it_existed(store):
@@ -598,7 +615,9 @@ def test_a_portfolio_of_typed_names_follows_the_watch_on_the_screened_page(store
     since(store, "UEI777", TODAY - timedelta(days=30))
     sid = subscribe(store, [NAME])                           # the portfolio holds the name
     list_made_on(store, sid, TODAY - timedelta(days=20))
-    edgar, _ = a_week_of_edgar([row(7, "9000007", "Northwind Co-Invest III LLC", "")])
+    new = row(7, "9000007", "Northwind Co-Invest III LLC", "")
+    edgar, _ = a_week_of_edgar([new])
+    edgar.facts[new["accession"]] = facts(place="George Town, CAYMAN ISLANDS", abroad=True)
     alerts.run_alerts(store, FakeAdv(), Mailer(FakeCfg()), vehicles=edgar)
     [delivery] = store.alert_deliveries(sid)
     assert "Northwind Co-Invest III LLC" in delivery["body_text"]

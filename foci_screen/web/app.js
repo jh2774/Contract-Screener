@@ -1185,7 +1185,10 @@ function firstRunPanel() {
       <ul class="muted">
         <li><strong>One contractor:</strong> search for it in the box at the top. If it
         has not been screened, the results offer to screen it now.</li>
-        <li><strong>A whole agency, on a schedule:</strong> add it on the
+        <li><strong>Every contractor at an office or agency:</strong> search for the
+        office's code (such as W912DY, N00019 or FA8650), AFWERX or AFRL, or the agency's
+        name, open it, and press <em>Watch every contractor</em>.</li>
+        <li><strong>An agency's largest awards, on a schedule:</strong> add it on the
         <a href="#/watchlists">Watchlists</a> page.</li>
         <li><strong>Companies you already follow:</strong> build a
         <a href="#/portfolio">portfolio</a>; it is saved to your account.</li>
@@ -1250,12 +1253,15 @@ function aboutCard() {
     ["USAspending.gov, FPDS-NG", "Awards: the company that won each, its parent, and the "
       + "contracting officer responsible"],
     ["SEC EDGAR", "Filings: 5% holders (Schedules 13D and 13G), 8-Ks and their exhibits, "
-      + "annual and quarterly reports, Form D"],
+      + "annual and quarterly reports and their financial statements, Form D"],
     ["SEC adviser records (Form ADV)", "Who manages the funds that hold the company, and "
       + "how much of each fund is owned outside the U.S."],
     ["Twelve U.S. sanctions and export lists", "The company, its parent and its 5% holders, "
       + "among them Treasury's SDN list and Commerce's Entity List"],
     ["SAM.gov", "Exclusions and registrations"],
+    ["OpenSanctions, FARA and ICIJ's Offshore Leaks", "The people a company names on its "
+      + "Form D: sanctions, politically exposed people, foreign agents and offshore "
+      + "companies (shown to accounts only)"],
     ["USPTO", "Patent assignments, and patents pledged to lenders"],
     ["The company's own pages", "Press and investor releases"],
   ];
@@ -1269,9 +1275,10 @@ function aboutCard() {
       </table></div>
       <p class="muted">Every document read is kept and fingerprinted, so a later screen
       reports what changed, not what was always there. A finding serious enough drafts a
-      notice to the contracting officer named on the award; a person reviews each one,
-      and nothing is emailed automatically. Results are leads drawn from public records,
-      not a FOCI determination.</p>
+      notice to the contracting officer named on the award; a person reviews each one, and
+      none goes to an officer without that person's approval. Email alerts, for anyone who
+      asks for them on a portfolio, carry flags rated HIGH or CRITICAL. Results are leads
+      drawn from public records, not a FOCI determination.</p>
     </div>
 `;
 }
@@ -1391,7 +1398,10 @@ function startCard(title) {
         <li><strong>One contractor:</strong> type its name in the search box at the top.
         Suggestions appear as you type; if it has not been screened, the results offer
         to screen it now.</li>
-        <li><strong>A whole agency, on a schedule:</strong> add it on the
+        <li><strong>Every contractor at an office or agency:</strong> search for the
+        office's code (such as W912DY, N00019 or FA8650), AFWERX or AFRL, or the agency's
+        name, open it, and press <em>Watch every contractor</em>.</li>
+        <li><strong>An agency's largest awards, on a schedule:</strong> add it on the
         <a href="#/watchlists">Watchlists</a> page.</li>
         <li><strong>Companies you already follow:</strong> build a
         <a href="#/portfolio">portfolio</a>, and have changes emailed to you.</li>
@@ -1513,8 +1523,8 @@ function viewWelcome() {
       <form class="hero-search" id="welcome-search-form" role="search">
         <label class="hero-prompt" for="welcome-q">&gt;</label>
         <input id="welcome-q" type="search" autocomplete="off" spellcheck="false"
-               placeholder="a contractor's name, an award, an agency"
-               aria-label="Search contractors, awards, contracting officers and agencies">
+               placeholder="a contractor, an award, an officer, an agency or office"
+               aria-label="Search contractors, awards, contracting officers, agencies and offices">
         <button type="submit" class="primary">Search</button>
       </form>
       <p class="hero-links">
@@ -1575,27 +1585,65 @@ function loadRecentRuns() {
   });
 }
 
-/* Search reads the screened population, so a firm nobody has screened
- * correctly matches nothing. Saying only that is a dead end: the honest reply
- * is that this database has not looked at the firm yet, and an offer to go and
- * look. Without it the only route in was to screen a whole department and take
- * whoever turned up. */
+/* Search reads what the site has already read, so something it has never
+ * looked at correctly matches nothing. Saying only that is a dead end: the
+ * honest reply says what search covers, and offers the way in for each kind
+ * of thing the words could be — a company to screen, or an office or agency to
+ * open (offerScope asks whether the words name one). It used to speak only of
+ * contractors, and offered to screen "Air Force Research Laboratory" as a
+ * company (November 2026). */
 function screenThisFirm(q) {
   if (!q) {
-    return `<div class="card"><div class="empty">Type a contractor, award,
-      officer or agency to search what has been screened.</div></div>`;
+    return `<div class="card"><div class="empty">Type a contractor, an award, a
+      contracting officer, an agency or an office to search what this site has
+      read.</div></div>`;
   }
   return `
+    <div id="scope-match"></div>
     <div class="card">
-      <h2>Nothing screened here matches “${esc(q)}”</h2>
-      <p class="muted">Search covers what this database has already screened,
-      so a firm it has never looked at will not appear. If “${esc(q)}” is a
-      contractor, screen it now — this pulls its federal awards from
-      USAspending and runs the full check.</p>
+      <h2>Nothing here matches “${esc(q)}”</h2>
+      <p class="muted">Search looks through what this site has already read: the
+      contractors it has screened, their awards, the contracting officers named on
+      them, and the agencies and offices that made them. Something it has never read
+      does not appear yet.</p>
+      <ul class="muted">
+        <li><strong>A company:</strong> screen it now — this pulls its federal awards
+        from USAspending and runs the full check.</li>
+        <li><strong>A contracting office or an agency:</strong> find an office by its
+        six-character code (such as W912DY, N00019 or FA8650) and an agency by the name
+        its awards give it (such as Department of the Army). Either opens a page that
+        watches every contractor it has awarded to.</li>
+      </ul>
       <div class="actions">
-        <button class="primary" id="screen-firm">Screen “${esc(q)}”</button>
+        <button class="primary" id="screen-firm">Screen “${esc(q)}” as a company</button>
       </div>
       <p class="muted" id="screen-firm-status" style="margin-top:10px"></p>
+    </div>`;
+}
+
+/* When the words name an office or agency the site can watch (an office code,
+ * AFWERX or AFRL, or an agency its awards name), say so above the offer to
+ * screen them as a company, with the way to its page. Nothing is started. */
+async function offerScope(q) {
+  const box = document.getElementById("scope-match");
+  if (!box || !q || q.length < 2) return;
+  let d;
+  try {
+    d = await api(`/v1/scopes/lookup?q=${encodeURIComponent(q)}`, { background: true });
+  } catch {
+    return;                                   // not an office or agency: the offer stands
+  }
+  const here = document.getElementById("scope-match");
+  if (!here) return;                          // the reader has moved on
+  const s = d.scope || {};
+  here.innerHTML = `<div class="card">
+      <h2>${esc(s.label || q)}</h2>
+      <p class="muted">“${esc(q)}” is ${s.kind === "agency" ? "an agency"
+        : "a contracting office"} this site can watch: every contractor it has awarded to,
+      screened in turn, with alerts.${d.progress && d.progress.contractors
+        ? ` ${num(d.progress.contractors)} of its contractors are on file here already.` : ""}</p>
+      <div class="actions"><a class="button primary"
+        href="#/scope/${encodeURIComponent(s.id)}">Open ${esc(s.label || q)}</a></div>
     </div>`;
 }
 
@@ -1613,6 +1661,7 @@ function rerunNote() {
 function wireScreenFirm(q) {
   const button = document.getElementById("screen-firm");
   if (!button) return;
+  offerScope(q);
   const status = document.getElementById("screen-firm-status");
   button.onclick = async () => {
     button.disabled = true;
@@ -4368,12 +4417,15 @@ async function alertsCard(key, portfolioName) {
   return `
     <div class="card" id="alerts-card">
       <h2>Email alerts</h2>
-      <p class="muted">Anyone on this list gets an email when something changes for a
-      company in this portfolio — a new fund or a change in foreign ownership at an
-      investment firm, a contractor filing a notice that it raised money (Form D), a new
-      investment fund named after a contractor, or a contractor being flagged. Each email
-      says <strong>what changed and where to look</strong>. It does not judge what the
-      change means; that is left to the person reading it.</p>
+      <p class="muted">Anyone on this list gets an email when something rated
+      <strong>HIGH or CRITICAL</strong> happens to a company in this portfolio: a
+      contractor flagged that seriously, foreign owners arriving at an investment firm or
+      a fund's foreign share rising, a contractor raising money or moving abroad (Form D),
+      or a fund named after a contractor set up abroad. Lower-rated changes — a new fund,
+      a raise at home, a MEDIUM or LOW flag — are not emailed; they are on the
+      contractor's or firm's page. Each email says <strong>what changed and where to
+      look</strong>. It does not judge what the change means; that is left to the person
+      reading it.</p>
       <p class="muted" style="font-size:12.5px">Two of these are switched on per contractor,
       on its page: fundraising notices once its SEC record has been picked under
       "${FORMD_TITLE}", and funds named after it once someone has looked them up under
@@ -4443,7 +4495,9 @@ function describeCheck(r, portfolioName) {
     + (r.managers_checked ? ` and at the ${r.managers_checked} firm(s) managing those funds` : "")
     + (funds.error ? ". The list of new fund filings could not be read this time" : "") + ".";
   if (mine.status === "nothing new" || !mine.status) {
-    return `${checked} Nothing new since the last alert.`;
+    return `${checked} Nothing new since the last alert${mine.below_bar
+      ? ` rated HIGH or CRITICAL; ${num(mine.below_bar)} lower-rated update(s) are on the
+         site, not emailed` : ""}.`;
   }
   const outcome = {
     sent: "emailed to this list",
@@ -5529,9 +5583,10 @@ async function viewWatchlists(notes) {
   view.innerHTML = `
     <div class="page-head">
       <h1>Watchlists</h1>
-      <div class="sub">Screens that re-run at the day's screening times. Each can raise
-        notices on its own terms; anything it does not set follows the
-        <a href="#/screening">Screening</a> page.</div>
+      <div class="sub">Screens that re-run at the day's screening times: an agency's
+        largest awards, one contractor, or every contractor at an office or agency (set up
+        from that office's or agency's page). Each can raise notices on its own terms;
+        anything it does not set follows the <a href="#/screening">Screening</a> page.</div>
     </div>
     ${rerunNote()}
 
