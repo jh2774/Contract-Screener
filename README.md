@@ -690,7 +690,7 @@ admin of its own.
 Served by the same process at `/`. Search anything the screen has seen — a company, an award,
 a contracting officer, an agency — from one box, and follow it through:
 
-- **Overview.** Obligated total, contractors by latest severity, signals by category, findings
+- **Overview.** Obligated total, contractors by latest rating (each severity, then minimal risk, no findings and not screened), signals by category, findings
   per day, largest contractors coloured by severity.
 - **Contractor.** Signals with the matched evidence, registration, severity over time, awards,
   and every source document the screen read.

@@ -98,20 +98,24 @@ const sevClass = (s) => (SEVERITIES.includes(s) ? `sev-${s}` : "sev-none");
 const sevTag = (s) =>
   `<span class="sev ${sevClass(s)}">${esc(s || "no findings")}</span>`;
 
-/* A contractor's rating, wherever one is listed. With no finding standing,
- * [MINIMAL RISK] says it was screened and its last screen read every source
- * and found nothing at or above the threshold; [NO FINDINGS] is kept for
- * where the information could not be gathered — a source that failed or did
- * not answer (written under it), or no screen: never made, or a sole
- * proprietor passed over. Why is on hover. The API gives each such row
- * `unread` and `not_screened` (app.py _rating_state); a row without them
- * keeps the plain [NO FINDINGS]. */
+/* A contractor's rating, wherever one is listed: the same word on every page
+ * (the API's `rating`, store.rating_word), and in every chart that counts
+ * them. With no finding standing: [MINIMAL RISK] when it was screened and its
+ * last screen read every source; [NO FINDINGS] where the information could
+ * not be gathered — a source that failed or did not answer (written under
+ * it), or a sole proprietor, whom the screen passes over; and "not screened
+ * here" when no screen of it is on record. Why is on hover. A row without
+ * `unread` (an older reply) keeps the plain [NO FINDINGS]. */
 function ratingTag(r) {
   if (!r) return sevTag(null);
   if (r.severity) return sevTag(r.severity);
   if (r.unread === undefined) return sevTag(null);
   const unread = (r.unread || []).map((s) => s.replace(/^The /, "the "));
-  if (!r.not_screened && !unread.length) {
+  const word = r.rating || (r.not_screened || unread.length ? "no findings" : "minimal risk");
+  if (word === "not screened here") {
+    return `<span class="pill" title="${esc(r.not_screened || "")}">not screened here</span>`;
+  }
+  if (word === "minimal risk") {
     return `<span class="sev sev-minimal" title="Screened: every source was read and nothing
       was found at or above the threshold">minimal risk</span>`;
   }
@@ -779,17 +783,28 @@ function barChart(rows, opts = {}) {
     .join("")}</div>`;
 }
 
-function severityChart(counts) {
-  const rows = SEVERITIES.filter((s) => counts[s]).map((s) => ({
+/* Contractors by how each stands: a bar for every word a list of them uses —
+ * the severities, then MINIMAL RISK, NO FINDINGS and, on a portfolio, NOT
+ * SCREENED HERE — so the bars add up to the list. `ratings` is the API's
+ * count of all of them; a reply without it (severities only) charts as it
+ * always did. The chart used to stop at LOW, and the 500 contractors rated
+ * MINIMAL RISK in the table under it were nowhere on it (November 2026). */
+const RATING_BARS = [...SEVERITIES, "minimal risk", "no findings", "not screened here"];
+const RATING_COLOR = { "minimal risk": "var(--text)", "no findings": "var(--muted)",
+                       "not screened here": "var(--border)" };
+
+function severityChart(counts, ratings) {
+  const from = ratings && Object.keys(ratings).length ? ratings : counts || {};
+  const rows = RATING_BARS.filter((s) => from[s]).map((s) => ({
     name: s.toUpperCase(),
-    n: counts[s],
+    n: from[s],
   }));
   if (!rows.length) return `<div class="empty">No entities screened yet.</div>`;
   return barChart(rows, {
     label: "name",
     value: "n",
     format: num,
-    color: (r) => `var(--${r.name.toLowerCase()})`,
+    color: (r) => RATING_COLOR[r.name.toLowerCase()] || `var(--${r.name.toLowerCase()})`,
   });
 }
 
@@ -964,7 +979,7 @@ function entitiesTable(entities, opts = {}) {
     )
     .join("");
   return `<div class="table-wrap"><table>
-      <thead><tr><th>Contractor</th><th>Latest severity</th><th class="num">Awards</th>
+      <thead><tr><th>Contractor</th><th>Latest rating</th><th class="num">Awards</th>
       <th class="num">Obligated</th>${showScreened ? "<th>Screened</th>" : ""}</tr></thead>
       <tbody>${rows}</tbody></table></div>`;
 }
@@ -1273,8 +1288,8 @@ function databaseHtml(d) {
 
     <div class="grid cols-2">
       <div class="card">
-        <h2>Contractors by latest severity</h2>
-        ${severityChart(d.severity)}
+        <h2>Contractors by latest rating</h2>
+        ${severityChart(d.severity, d.ratings)}
       </div>
       <div class="card">
         <h2>Signals by category</h2>
@@ -1440,7 +1455,7 @@ async function viewMyDashboard() {
     ${act && act.companies.length ? `<div class="card">
       <h2>Contractors you opened</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>Contractor</th><th>Latest severity</th><th>You opened it</th></tr></thead>
+        <thead><tr><th>Contractor</th><th>Latest rating</th><th>You opened it</th></tr></thead>
         <tbody>${act.companies.map((c) => `<tr>
           <td>${linkEntity(c.key, c.name)}</td>
           <td>${ratingTag(c)}</td>
@@ -4142,7 +4157,7 @@ function portfolioTable(companies, removable = true) {
 
   return `
     ${contractors.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Contractor</th><th>Latest severity</th><th class="num">Awards</th>
+      <thead><tr><th>Contractor</th><th>Latest rating</th><th class="num">Awards</th>
         <th class="num">Obligated</th><th title="From the company's latest SEC Form D">Latest private raise</th>
         <th title="Investment funds named after the company, and the money their latest notices report. Looked up on the contractor's page.">Funds named after it</th>
         <th>Screened</th>${removable ? "<th></th>" : ""}</tr></thead>
@@ -4751,10 +4766,10 @@ async function viewPortfolio(params) {
       ${statCard("Screened here", num(d.totals.screened_here))}
     </div>
 
-    ${Object.keys(d.severity || {}).length ? `
+    ${Object.keys(d.ratings || d.severity || {}).length ? `
     <div class="card">
-      <h2>By latest severity</h2>
-      ${severityChart(d.severity)}
+      <h2>By latest rating</h2>
+      ${severityChart(d.severity, d.ratings)}
     </div>` : ""}
 
     ${d.scope ? scopeProgressCard(d) : ""}

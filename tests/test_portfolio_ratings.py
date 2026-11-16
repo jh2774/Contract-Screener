@@ -114,15 +114,12 @@ def site(tmp_path, monkeypatch):
 
 def rated(rows, key="entity_key"):
     """{key: what the page will call it}, as app.js ratingTag decides."""
-    def word(r):
-        if r.get("severity"):
-            return r["severity"]
-        return "no findings" if r["not_screened"] or r["unread"] else "minimal risk"
-    return {r[key]: word(r) for r in rows}
+    return {r[key]: r.get("severity") or r["rating"] for r in rows}
 
 
 EXPECTED = {"FLAGGED": "medium", "CLEAN": "minimal risk", "PARTLY": "no findings",
-            "BEFORE": "minimal risk", "AWARDS": "no findings", "SOLE": "no findings"}
+            "BEFORE": "minimal risk", "AWARDS": "not screened here", "SOLE": "no findings"}
+COUNTS = {"medium": 1, "minimal risk": 2, "no findings": 2, "not screened here": 1}
 
 
 def test_a_portfolio_calls_each_what_it_is(site):
@@ -130,14 +127,21 @@ def test_a_portfolio_calls_each_what_it_is(site):
     keys = [*EXPECTED, "NEVER HEARD OF INC"]
     pkey = c.post("/v1/portfolio/key", headers=AUTH,
                   json={"name": "p", "companies": keys}).json()["key"]
-    rows = c.post("/v1/portfolio", headers=AUTH, json={"key": pkey}).json()["companies"]
+    body = c.post("/v1/portfolio", headers=AUTH, json={"key": pkey}).json()
+    rows = body["companies"]
     by_key = {r["entity_key"]: r for r in rows}
     assert rated([r for r in rows if r["entity_key"] in EXPECTED]) == EXPECTED
     assert by_key["PARTLY"]["unread"] == ["SEC filings"]
     assert by_key["AWARDS"]["not_screened"] == app_module.NOT_SCREENED
+    assert not by_key["AWARDS"]["screened_here"], "awards on file are not a screen"
     assert by_key["SOLE"]["not_screened"] == app_module.SOLE_PROPRIETOR
     assert not by_key["NEVER HEARD OF INC"]["screened_here"]
     assert by_key["CLEAN"]["last_screened"], "a clean screen has a date too"
+    # The chart, the "Screened here" figure and the rows say the same thing.
+    assert body["ratings"] == {**COUNTS, "not screened here": 2}
+    assert sum(body["ratings"].values()) == body["totals"]["companies"] == 7
+    assert body["totals"]["screened_here"] == 5 == sum(
+        1 for r in rows if r["screened_here"])
 
 
 def test_a_whole_office_portfolio_calls_them_the_same(site):
@@ -147,9 +151,23 @@ def test_a_whole_office_portfolio_calls_them_the_same(site):
     s.save_contract(award("B2", "OFFICE PARTLY", "OFF2"), "r2", "OFF2")
     s.mark_entity_screened("OFF1")
     s.mark_entity_screened("OFF2", ["SAM.gov exclusions"])
+    s.save_contract(award("B3", "OFFICE UNSCREENED", "OFF3"), "r2", "OFF3")
+    s.save_contract(award("B4", "OFFICE RETIRED", "OFF4"), "r2", "OFF4")
+    s.save_finding(finding("OFF4", "low", run="r2"))      # as the 484 of 4 November
+    s.supersede_findings("OFF4")
+    s.save_contract(award("B5", "OFFICE FLAGGED", "OFF5"), "r2", "OFF5")
+    s.save_finding(finding("OFF5", "high", run="r2"))
     key = portfolio_keys.encode(portfolio_keys.from_scope(AFWERX))
-    rows = c.post("/v1/portfolio", headers=AUTH, json={"key": key}).json()["companies"]
-    assert rated(rows) == {"OFF1": "minimal risk", "OFF2": "no findings"}
+    body = c.post("/v1/portfolio", headers=AUTH, json={"key": key}).json()
+    assert rated(body["companies"]) == {
+        "OFF1": "minimal risk", "OFF2": "no findings", "OFF3": "not screened here",
+        "OFF4": "minimal risk", "OFF5": "high"}
+    # The chart counts what the rows say — not findings that no longer stand.
+    assert body["severity"] == {"high": 1}
+    assert body["ratings"] == {"high": 1, "minimal risk": 2, "no findings": 1,
+                               "not screened here": 1}
+    assert body["totals"]["companies"] == 5 and body["totals"]["screened_here"] == 4
+    assert [r["screened_here"] for r in body["companies"]].count(False) == 1
 
 
 def test_search_an_agency_and_the_contractors_page_call_them_the_same(site):
@@ -159,6 +177,10 @@ def test_search_an_agency_and_the_contractors_page_call_them_the_same(site):
     assert rated(found) == EXPECTED
     agency = c.get("/v1/agencies/Department%20of%20Defense", headers=AUTH).json()["entities"]
     assert rated(agency) == EXPECTED
+    # The overview counts every contractor by the same words.
+    overview = c.get("/v1/overview", headers=AUTH).json()
+    assert overview["ratings"] == COUNTS
+    assert sum(overview["ratings"].values()) == overview["totals"]["entities"]
     for key, word in EXPECTED.items():
         page = c.get(f"/v1/entities/{key}", headers=AUTH).json()
         if page["latest_finding"]:
@@ -179,3 +201,14 @@ def test_the_emailed_portfolio_says_the_same():
     assert _line({"entity_name": "ACME LLC", "screened_here": True}) == \
         "ACME LLC — no findings", "a row that does not say is not called minimal risk"
     assert _line({**base, "screened_here": False}) == "ACME LLC — not screened on this site yet"
+
+
+def test_the_emailed_summary_counts_what_its_lines_say():
+    from foci_screen.portfolio_mail import compose
+    view = {"name": "P", "totals": {"companies": 4}, "severity": {"medium": 1},
+            "ratings": {"medium": 1, "minimal risk": 2, "not screened here": 1},
+            "companies": []}
+    _, text, _ = compose(view, "KEY", "https://site.example")
+    assert "Latest rating: 1 medium, 2 minimal risk." in text
+    older = {**view, "ratings": None}
+    assert "Latest rating: 1 medium." in compose(older, "KEY", "https://site.example")[1]

@@ -348,8 +348,9 @@ def test_overview_endpoint(client):
     c, _ = client
     body = c.get("/v1/overview", headers=AUTH).json()
     assert body["totals"]["contracts"] == 1
-    assert set(body) == {"totals", "severity", "categories", "findings_by_day",
+    assert set(body) == {"totals", "severity", "ratings", "categories", "findings_by_day",
                          "top_entities", "recent_findings"}
+    assert sum(body["ratings"].values()) == body["totals"]["entities"], "the bars add up"
 
 
 def test_officer_profile(client):

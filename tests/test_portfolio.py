@@ -131,6 +131,9 @@ def client(tmp_path, monkeypatch):
     store = app_module.store_for("acme")
     store.start_run("DoD", {}, run_id="r1")
     store.save_contract(make_contract(), "r1", "UEI123")
+    # A screen records itself as well as its awards; awards alone (a whole
+    # office's are read before anyone is screened) no longer say "screened".
+    store.mark_entity_screened("UEI123", [])
     return TestClient(app_module.app), app_module
 
 

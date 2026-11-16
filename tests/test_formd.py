@@ -569,6 +569,7 @@ def test_a_company_picked_before_it_was_screened_is_offered_not_assumed(client):
     assert row["latest_raise"]["amount_sold"] == 20_000_000
 
     award(store, "UEI777", NAME, "P1")           # ...and then it is screened
+    store.mark_entity_screened("UEI777", [])
     row = c.post("/v1/portfolio", headers=AUTH, json={"key": key}).json()["companies"][0]
     assert row["page_key"] == "UEI777" and row["screened_here"]
     assert row["contract_count"] == 1

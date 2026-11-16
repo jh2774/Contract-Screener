@@ -54,8 +54,10 @@ def compose(view: dict, key: str, base_url: str, *, sent_by: str = "",
     site = urlsplit(base_url).netloc or "Contract Screener"
     totals = view.get("totals") or {}
     n = totals.get("companies", 0)
-    severity = view.get("severity") or {}
-    order = ["critical", "high", "medium", "low", "info"]
+    # Every contractor by what its line below says, so the two agree; a view
+    # without the fuller count (`ratings`) is summed up by severity as before.
+    severity = view.get("ratings") or view.get("severity") or {}
+    order = ["critical", "high", "medium", "low", "info", "minimal risk", "no findings"]
     by_severity = ", ".join(f"{severity[s]} {s}" for s in order if severity.get(s))
     unscreened = sum(1 for c in view.get("companies", [])
                      if c.get("kind") != "adviser" and not c.get("screened_here"))
@@ -66,7 +68,7 @@ def compose(view: dict, key: str, base_url: str, *, sent_by: str = "",
     intro = (f"{sent_by} sent you this portfolio from Contract Screener ({site})."
              if sent_by else f"Your portfolio from Contract Screener ({site}), as you asked.")
     summary = (f"\"{name}\" watches {n} compan{'y' if n == 1 else 'ies'}."
-               + (f" Latest severity: {by_severity}." if by_severity else "")
+               + (f" Latest rating: {by_severity}." if by_severity else "")
                + (f" {unscreened} not screened on the site yet." if unscreened else ""))
 
     lines = [intro, ""]

@@ -131,6 +131,7 @@ def site(tmp_path, monkeypatch):
         key = f"UEI{i:03d}"
         s.save_contract(make_contract(award_id=f"A{i}", piid=f"P{i}", recipient_uei=key,
                                       recipient_name=f"COMPANY {i} LLC"), "r1", key)
+        s.mark_entity_screened(key, [])   # screened here: awards alone no longer say so
         if i % 2:
             s.save_finding(finding(key, "medium", name=f"COMPANY {i} LLC"))
     counted = {"n": 0}
@@ -154,6 +155,8 @@ def test_a_portfolio_of_thirty_takes_a_few_statements_not_three_hundred(site):
     assert body["totals"] == {"companies": 31, "screened_here": 30,
                               "obligated": 30 * 5_000_000.0, "contracts": 30}
     assert body["severity"] == {"medium": 15}
+    assert body["ratings"] == {"medium": 15, "minimal risk": 15, "not screened here": 1}
+    assert sum(body["ratings"].values()) == body["totals"]["companies"], "the bars add up"
 
 
 def test_an_agency_page_takes_a_few_statements(site):

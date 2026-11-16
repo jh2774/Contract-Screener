@@ -55,9 +55,11 @@ from ..risk import catalogue as rule_catalogue
 from ..risk import rescore
 from ..store import (
     DRIVER_MISSING,
+    NOT_SCREENED_HERE,
     Store,
     annotate_diff,
     postgres_driver_available,
+    rating_word,
 )
 from . import auth, limits
 from .headers import SecurityHeaders
@@ -1748,8 +1750,12 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
         page_key = page_of.get(typed, typed)
         totals = totals_of.get(page_key) or {"contract_count": 0, "obligated": 0.0}
         latest = latest_of.get(page_key)
+        rating = _rating_state(state_of.get(page_key))
+        # Screened here: a finding stands, or a screen of it is on record.
+        # Awards on file used to count, from when only a screen put them
+        # there; a whole office's awards are read before anyone is screened.
+        screened = bool(latest) or rating["rating"] != NOT_SCREENED_HERE
         state = state_of.get(page_key) or {}
-        screened = bool(totals["contract_count"]) or bool(latest)
         # Funds named after it, as last looked up on its page. The page is at
         # `page_key`, so that is where a look was recorded — unless it was
         # looked up by name before it was ever screened.
@@ -1771,14 +1777,21 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
             "obligated": totals["obligated"],
             "contract_count": totals["contract_count"],
             "screened_here": screened,
-            **_rating_state(state),
+            **rating,
             "kind": "contractor",
         })
 
     by_severity: dict[str, int] = {}
+    # Every contractor counted by what its row is called, so the chart adds
+    # up to the list under it; investment firms are not rated.
+    ratings: dict[str, int] = {}
     for r in rows:
         if r["severity"]:
             by_severity[r["severity"]] = by_severity.get(r["severity"], 0) + 1
+        if r["kind"] != "contractor":
+            continue
+        word = r["severity"] or r["rating"]
+        ratings[word] = ratings.get(word, 0) + 1
 
     return {
         "name": loaded.name,
@@ -1791,6 +1804,7 @@ def load_portfolio(req: PortfolioKey, store: Store = Depends(tenant_store)) -> d
             "contracts": sum(r["contract_count"] for r in rows),
         },
         "severity": by_severity,
+        "ratings": ratings,
     }
 
 
@@ -1854,7 +1868,10 @@ def _rating_state(state: dict | None) -> dict:
     state = state or {}
     why = (SOLE_PROPRIETOR if state.get("sole_proprietor")
            else NOT_SCREENED if not state.get("screened") else "")
-    return {"unread": [] if why else list(state.get("unread") or []), "not_screened": why}
+    # `rating`: the one word for it (store.rating_word), which every page and
+    # every count uses, so a chart agrees with the list under it.
+    return {"unread": [] if why else list(state.get("unread") or []), "not_screened": why,
+            "rating": rating_word(None, state)}
 
 
 def _with_ratings(store: Store, rows: list[dict], key: str = "entity_key") -> list[dict]:
@@ -1874,6 +1891,7 @@ def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
     progress = _scope_progress(store, scope)
     rows = store.scope_rows(scope, SCOPE_PAGE + 1, offset)
     states = store.screen_states([r["entity_key"] for r in rows[:SCOPE_PAGE]])
+    ratings = store.rating_counts(scope)
     companies = [{
         "entity_key": r["entity_key"], "page_key": r["entity_key"],
         "entity_name": r["entity_name"] or r["entity_key"],
@@ -1881,16 +1899,20 @@ def _scope_portfolio(loaded, store: Store, offset: int) -> dict:
         "last_screened": r["screened_at"] or r["finding_at"],
         "obligated": float(r["obligated"] or 0),
         "contract_count": int(r["contract_count"] or 0),
-        "screened_here": bool(r["screened_at"] or r["finding_at"]), "kind": "contractor",
-        **_rating_state(states.get(r["entity_key"])),
+        "kind": "contractor", **_rating_state(states.get(r["entity_key"])),
+        # As everywhere: a finding stands, or a screen of it is on record.
+        "screened_here": bool(r["severity"]) or rating_word(
+            None, states.get(r["entity_key"])) != NOT_SCREENED_HERE,
         "cik": None, "latest_raise": None, "funds": None,
     } for r in rows[:SCOPE_PAGE]]
     return {
         "name": loaded.name, "created_at": loaded.created_at, "companies": companies,
         "totals": {"companies": progress["contractors"],
-                   "screened_here": progress["screened"],
+                   # What the chart and the rows call screened, so the three agree.
+                   "screened_here": progress["contractors"] - ratings.get(NOT_SCREENED_HERE, 0),
                    "obligated": progress["obligated"], "contracts": progress["awards"]},
         "severity": progress["severity"],
+        "ratings": ratings,
         "scope": {**scope.to_dict(),
                   **{k: progress[k] for k in ("months_read", "watch", "screening", "due")},
                   "offset": offset, "page": SCOPE_PAGE, "more": len(rows) > SCOPE_PAGE},
@@ -3288,6 +3310,8 @@ def overview(store: Store = Depends(tenant_store)) -> dict:
     return {
         "totals": store.totals(),
         "severity": store.severity_counts(),
+        # Every contractor, by what its row is called anywhere on the site.
+        "ratings": store.rating_counts(),
         "categories": store.signal_category_counts(),
         "findings_by_day": store.findings_by_day(),
         "top_entities": store.search_entities("", limit=8),

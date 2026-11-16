@@ -3484,6 +3484,44 @@ class Store:
             f" LIMIT ? OFFSET ?",
             (self.tenant_id, *params, self.tenant_id, self.tenant_id, limit, offset))
 
+    def rating_counts(self, scope=None) -> dict[str, int]:
+        """How every contractor of a scope — or, with none, of the workspace —
+        stands, counted: by the severity of its latest standing finding, or,
+        with none, as "minimal risk" or "no findings" (`rating_word`, as its
+        row says it). The counts add up to the contractors, so a chart of
+        them agrees with the list under it. Six statements, however many
+        contractors there are."""
+        if scope is None:
+            keys = [r["entity_key"] for r in self._query(
+                "SELECT DISTINCT entity_key FROM contracts WHERE tenant_id=?",
+                (self.tenant_id,))]
+        else:
+            keys = self.scope_entity_keys(scope)
+        severity = {r["entity_key"]: r["severity"] for r in self._query(
+            "SELECT entity_key, severity FROM findings WHERE id IN (SELECT MAX(id) FROM"
+            " findings WHERE tenant_id=? AND superseded_at IS NULL GROUP BY entity_key)",
+            (self.tenant_id,))}
+        unread = {r["entity_key"]: decode_unread(r["unread"]) or [] for r in self._query(
+            "SELECT entity_key, unread FROM entity_screens WHERE tenant_id=?",
+            (self.tenant_id,))}
+
+        def having(sql: str) -> set[str]:
+            return {r["entity_key"] for r in self._query(sql, (self.tenant_id,))}
+        found = having("SELECT DISTINCT entity_key FROM findings WHERE tenant_id=?")
+        read = having("SELECT DISTINCT entity_key FROM entity_documents WHERE tenant_id=?")
+        sole = having("SELECT DISTINCT entity_key FROM contracts WHERE tenant_id=?"
+                      " AND sole_proprietor='yes'")
+        if scope is None:
+            # A contractor whose awards have all moved away keeps its finding.
+            keys += [k for k in severity if k not in set(keys)]
+        counts: dict[str, int] = {}
+        for key in keys:
+            word = rating_word(severity.get(key), {
+                "screened": key in unread or key in found or key in read,
+                "sole_proprietor": key in sole, "unread": unread.get(key) or []})
+            counts[word] = counts.get(word, 0) + 1
+        return counts
+
     def scope_summary(self, scope) -> dict:
         """How many contractors and awards a scope holds, how many contractors
         have been screened, and their latest findings by severity."""
@@ -3498,7 +3536,11 @@ class Store:
             f" AND ({clause}))", (self.tenant_id, self.tenant_id, *params)) or {}
         rows = self._query(
             f"SELECT f.severity, COUNT(*) AS n FROM findings f WHERE f.id IN ("
-            f"SELECT MAX(g.id) FROM findings g WHERE g.tenant_id=? AND g.entity_key IN"
+            # Standing findings only, as every list of contractors has it: without
+            # this the office's chart went on counting the 484 findings of 4
+            # November that the rules have since retired (November 2026).
+            f"SELECT MAX(g.id) FROM findings g WHERE g.tenant_id=? AND"
+            f" g.superseded_at IS NULL AND g.entity_key IN"
             f" (SELECT c.entity_key FROM contracts c WHERE c.tenant_id=? AND ({clause}))"
             f" GROUP BY g.entity_key) GROUP BY f.severity",
             (self.tenant_id, self.tenant_id, *params))
@@ -4042,6 +4084,29 @@ def _chunked(items: list, size: int = 500):
     past SQLite's limit on parameters in older builds."""
     for i in range(0, len(items), size):
         yield items[i:i + size]
+
+
+# What a contractor with no finding standing is called, on every page.
+MINIMAL_RISK, NO_FINDINGS = "minimal risk", "no findings"
+NOT_SCREENED_HERE = "not screened here"
+
+
+def rating_word(severity: str | None, state: dict | None) -> str:
+    """One word for how a contractor stands, the same on every page and in
+    every count: its latest standing finding's severity; with none, "minimal
+    risk" when it was screened and its last screen read every source; "no
+    findings" where the information could not be gathered — a source unread,
+    or a sole proprietor, whom the screen passes over; and "not screened
+    here" when no screen of it is on record. `state` as `Store.screen_states`
+    gives it."""
+    if severity:
+        return severity
+    state = state or {}
+    if state.get("sole_proprietor"):
+        return NO_FINDINGS
+    if not state.get("screened"):
+        return NOT_SCREENED_HERE
+    return NO_FINDINGS if state.get("unread") else MINIMAL_RISK
 
 
 def decode_unread(text: str | None) -> list[str] | None:
