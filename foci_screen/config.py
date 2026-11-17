@@ -74,7 +74,10 @@ def _public_url() -> str:
         return given
     # Set by Vercel itself, not a setting of this application.
     production = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", "").strip()
-    return f"https://{production}" if production else ""
+    if production:
+        return f"https://{production}"
+    # Set by Render itself, with the scheme: the service's onrender.com address.
+    return os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
 
 
 def _default_cache_mb() -> str:

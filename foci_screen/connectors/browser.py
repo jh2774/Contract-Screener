@@ -22,6 +22,8 @@ from __future__ import annotations
 import logging
 import threading
 
+from .. import netguard
+
 log = logging.getLogger("foci.browser")
 
 # The engine tokens are true — this is Chromium — and some JavaScript apps pick
@@ -117,7 +119,18 @@ class BrowserRenderer:
 
     # ---------------------------------------------------------------- render
     def render(self, url: str) -> str:
-        """Return post-JavaScript HTML for `url`, or "" if it cannot be read."""
+        """Return post-JavaScript HTML for `url`, or "" if it cannot be read.
+
+        Only public internet addresses (netguard.py). The page is checked
+        before it is opened. Every request it makes is checked as it goes
+        out. A redirect is not shown to the route handler, so the chain the
+        browser followed is checked afterwards, and the page is discarded
+        if any hop was internal.
+        """
+        refused = netguard.refusal(url)
+        if refused:
+            log.warning("browser not opening %s: %s", url, refused)
+            return ""
         with self._lock:
             browser = self._ensure_browser()
             if browser is None:
@@ -140,6 +153,10 @@ class BrowserRenderer:
                 if not usable(response):
                     log.info("browser refused for %s (HTTP %s)", url,
                              response.status if response is not None else "none")
+                    return ""
+                hop = _internal_hop(response, page)
+                if hop:
+                    log.warning("browser discarded %s: it led to %s", url, hop)
                     return ""
                 # The shell arrives at domcontentloaded; the press releases we
                 # care about arrive with the XHR after it. Wait for quiet, but
@@ -173,9 +190,27 @@ class BrowserRenderer:
             self._playwright = None
 
 
+def _internal_hop(response, page) -> str:
+    """The first address in the redirect chain behind `response`, or the
+    page's final address, that is not public. "" if none."""
+    urls = [page.url]
+    request = response.request
+    while request is not None:
+        urls.append(request.url)
+        request = request.redirected_from
+    for url in urls:
+        if url and not url.startswith(("about:", "data:", "blob:")) \
+                and netguard.refusal(url):
+            return url
+    return ""
+
+
 def _block_heavy_resources(route, request) -> None:
     try:
-        if request.resource_type in BLOCKED_RESOURCES:
+        url = request.url
+        if not url.startswith(("data:", "blob:")) and netguard.refusal(url):
+            route.abort()
+        elif request.resource_type in BLOCKED_RESOURCES:
             route.abort()
         else:
             route.continue_()

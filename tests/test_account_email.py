@@ -260,3 +260,52 @@ def test_renaming(make_client):
     assert owner.put("/v1/org", headers=WEB, json={"name": "Concord Group"}
                      ).json()["name"] == "Concord Group"
     assert owner.get("/v1/me").json()["account"]["organisation"] == "Concord Group"
+
+
+# ------------------------------------------- links do not follow the Host header
+
+def test_reset_links_ignore_the_host_the_request_claims(make_client, monkeypatch):
+    app_module = make_client(**MAIL)
+    signup(client(app_module))
+    post = Post(monkeypatch)
+    c = TestClient(app_module.app, base_url="https://evil.example")
+    c.post("/v1/auth/forgot", headers=WEB, json={"email": "owner@agency.gov"})
+    [mail] = sent_to(post, "owner@agency.gov")
+    assert "evil.example" not in mail["textContent"]
+    assert link_in(mail["textContent"], "/#/reset/")
+
+
+def test_without_the_sites_address_no_reset_link_is_sent(make_client, monkeypatch):
+    for name in ("VERCEL_PROJECT_PRODUCTION_URL", "RENDER_EXTERNAL_URL"):
+        monkeypatch.delenv(name, raising=False)
+    app_module = make_client(FOCI_PUBLIC_URL="", **MAIL)
+    signup(client(app_module))
+    post = Post(monkeypatch)
+    c = TestClient(app_module.app, base_url="https://evil.example")
+    known = c.post("/v1/auth/forgot", headers=WEB, json={"email": "owner@agency.gov"})
+    unknown = c.post("/v1/auth/forgot", headers=WEB, json={"email": "nobody@agency.gov"})
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json(), "the reply still says nothing about who has one"
+    assert sent_to(post, "owner@agency.gov") == []
+
+
+def test_on_this_machine_links_may_use_the_local_address(make_client, monkeypatch):
+    for name in ("VERCEL_PROJECT_PRODUCTION_URL", "RENDER_EXTERNAL_URL"):
+        monkeypatch.delenv(name, raising=False)
+    app_module = make_client(FOCI_PUBLIC_URL="", **MAIL)
+    post = Post(monkeypatch)
+    r = signup(TestClient(app_module.app, base_url="http://localhost:8000"))
+    assert r.json()["verification_email"]["sent"] is True
+    [mail] = sent_to(post, "owner@agency.gov")
+    assert "http://localhost:8000/account/verify/" in mail["textContent"]
+
+
+def test_an_invitation_needs_the_sites_address(make_client, monkeypatch):
+    for name in ("VERCEL_PROJECT_PRODUCTION_URL", "RENDER_EXTERNAL_URL"):
+        monkeypatch.delenv(name, raising=False)
+    app_module = make_client(FOCI_PUBLIC_URL="", FOCI_API_KEYS="default:k", **MAIL)
+    c = TestClient(app_module.app, base_url="https://evil.example")
+    c.post("/v1/auth/signup", headers={**WEB, "Authorization": "Bearer k"},
+           json={"email": "owner@agency.gov", "password": PASSWORD})
+    r = c.post("/v1/org/invites", headers=WEB, json={"email": "new@agency.gov"})
+    assert r.status_code == 503 and "FOCI_PUBLIC_URL" in r.json()["detail"]

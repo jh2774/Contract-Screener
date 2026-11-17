@@ -387,6 +387,12 @@ def deployment_warnings() -> list[str]:
               "retire this notice.")
     if not on_sqlite and not postgres_driver_available():
         warnings.append(DRIVER_MISSING)
+    if host and not cfg.public_url:
+        warnings.append(
+            f"FOCI_PUBLIC_URL is not set on {host}, so account emails (password resets, "
+            f"confirmations, invitations) are not sent. Their links cannot be built "
+            f"from the address a request claims to come from. Set FOCI_PUBLIC_URL to "
+            f"the site's address.")
     # Half-connected mail is the state worth a banner: alerts are being
     # attempted and failing. No mail service at all is a choice, not a fault.
     mail = Mailer(cfg).status()
@@ -669,11 +675,46 @@ def _send_account_email(request: Request, to: str, subject: str, text: str,
                 "The email could not be sent. Try again in a few minutes.")}
 
 
+NO_SITE_ADDRESS = (
+    "This site does not know its own address, so it cannot email a link that "
+    "signs someone in. Set FOCI_PUBLIC_URL to the site's address (for example "
+    "https://contractscreener.com) and restart.")
+
+
+def _account_link_base(request: Request) -> str:
+    """Where links in account emails point, or "" when that cannot be trusted.
+
+    A reset, confirmation or invitation link carries a token that signs
+    someone in. Built from the address the request arrived on, it would
+    follow the request's Host header, which the sender chooses. An attacker
+    could then ask for a reset of someone else's password with
+    `Host: evil.example`, and the email would send the token to their site.
+    So these links use the configured address only (cfg.public_url, which
+    Vercel and Render fill in themselves). The one exception is a request to
+    this machine's own loopback address, for running locally.
+    """
+    if cfg.public_url:
+        return cfg.public_url.rstrip("/")
+    host = (request.url.hostname or "").lower().strip("[]")
+    if host == "localhost" or host.startswith("127.") or host == "::1":
+        return str(request.base_url).rstrip("/")
+    return ""
+
+
 def _link(request: Request, path: str) -> str:
-    return f"{_base_url(request)}{path}"
+    """An account-email link, or "" when the site's address is not known."""
+    base = _account_link_base(request)
+    return f"{base}{path}" if base else ""
+
+
+def _no_address_result() -> dict:
+    log.warning(NO_SITE_ADDRESS)
+    return {"sent": False, "status": "no_site_address", "detail": NO_SITE_ADDRESS}
 
 
 def _send_verification(request: Request, user: dict) -> dict:
+    if not _account_link_base(request):
+        return _no_address_result()
     token, hashed = accounts.new_session_token()
     store = store_for(auth.DEFAULT_TENANT)
     store.create_account_token(hashed, purpose="verify", email=user["email"],
@@ -833,6 +874,11 @@ def forgot_password(body: EmailOnly, request: Request) -> dict:
     store = store_for(auth.DEFAULT_TENANT)
     user = store.user_by_email(email)
     if user is None or accounts.too_soon(store.last_account_token(email, "reset")):
+        return reply
+    if not _account_link_base(request):
+        # The same reply, so the form still says nothing about who has an
+        # account. The operator learns why from the log.
+        _no_address_result()
         return reply
     token, hashed = accounts.new_session_token()
     store.create_account_token(hashed, purpose="reset", email=email,
@@ -1292,6 +1338,8 @@ def invite_member(body: InviteRequest, request: Request) -> dict:
     if store.user_by_email(email):
         raise HTTPException(409, "That address already has an account. An account "
                                  "belongs to one organisation, so it cannot be invited.")
+    if not _account_link_base(request):
+        raise HTTPException(503, NO_SITE_ADDRESS)
     last = store.last_account_token(email, "invite")
     if last and last.get("tenant_id") == user["tenant_id"] and accounts.too_soon(last):
         raise HTTPException(429, "An invitation went to that address a moment ago.")

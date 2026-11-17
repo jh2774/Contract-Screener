@@ -17,9 +17,11 @@ import time
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
+
+from . import netguard
 
 try:  # corporate TLS-inspecting proxies need the OS trust store
     import truststore
@@ -42,6 +44,11 @@ BREAK_AFTER = 4             # failed attempts in a row before a host is rested
 BREAK_SECONDS = 120.0       # how long it is rested
 MAX_PAUSE = 600.0           # however long it asks
 STALE_MAX_SECONDS = 7 * 86400   # an old copy stands in for a source this long
+MAX_REDIRECTS = 5               # followed by hand for public_only requests
+
+
+class RefusedAddress(Exception):
+    """A public_only request was redirected somewhere it may not go."""
 
 # Per process, shared by every client: most clients are made for one screen,
 # and a host that is down is down for all of them.
@@ -219,8 +226,14 @@ class HttpClient:
     def request(self, method: str, url: str, *, json_body: Any = None,
                 params: dict | None = None, headers: dict | None = None,
                 use_cache: bool = True, timeout: int | None = None,
-                max_retries: int | None = None, cache_ttl: int | None = None) -> dict:
+                max_retries: int | None = None, cache_ttl: int | None = None,
+                public_only: bool = False) -> dict:
         """Return {'status', 'text', 'json', 'url'}; never raises on HTTP status.
+
+        `public_only`: for addresses someone else chose, a contractor's website
+        given in a screen request. Every hop, the first and each redirect, must
+        resolve to public internet addresses only (netguard.py). Otherwise
+        nothing is fetched and the answer is status 0 with the reason.
 
         `timeout` and `max_retries` override the configured defaults per call.
         Government APIs are worth waiting and retrying for; arbitrary corporate
@@ -236,6 +249,13 @@ class HttpClient:
         minutes (`_failed`), and nothing is retried past the run's deadline.
         Every failure is counted against its host, for the run's notes.
         """
+        if public_only:
+            refused = netguard.refusal(url)
+            if refused:
+                log.warning("not fetching %s: %s", url, refused)
+                self.stats["errors"] += 1
+                return {"status": 0, "url": url, "text": "", "json": None,
+                        "error": f"refused: {refused}"}
         cache_key_body = {"json": json_body, "params": params}
         path = self._cache_path(method, url, cache_key_body)
         if use_cache:
@@ -264,9 +284,19 @@ class HttpClient:
             final = attempt + 1 >= attempts
             self.limiter.wait()
             try:
-                resp = self.session.request(
-                    method, url, json=json_body, params=params,
-                    headers=headers, timeout=timeout)
+                if public_only:
+                    resp = self._send_public(method, url, json_body=json_body,
+                                             params=params, headers=headers,
+                                             timeout=timeout)
+                else:
+                    resp = self.session.request(
+                        method, url, json=json_body, params=params,
+                        headers=headers, timeout=timeout)
+            except RefusedAddress as exc:
+                log.warning("not fetching %s: %s", url, exc)
+                self.stats["errors"] += 1
+                return {"status": 0, "url": url, "text": "", "json": None,
+                        "error": f"refused: {exc}"}
             except requests.RequestException as exc:
                 last_err = f"{type(exc).__name__}: {exc}"
                 log.debug("network error %s (attempt %s)", last_err, attempt + 1)
@@ -324,6 +354,31 @@ class HttpClient:
         log.warning("giving up on %s: %s", url, last_err)
         return {"status": last_status, "url": url, "text": "", "json": None,
                 "error": last_err}
+
+    def _send_public(self, method: str, url: str, *, json_body: Any, params: dict | None,
+                     headers: dict | None, timeout: int):
+        """`session.request`, following redirects by hand so each new address
+        is checked before it is fetched (netguard.py)."""
+        resp = self.session.request(method, url, json=json_body, params=params,
+                                    headers=headers, timeout=timeout,
+                                    allow_redirects=False)
+        for _ in range(MAX_REDIRECTS):
+            if not resp.is_redirect:
+                return resp
+            target = urljoin(resp.url, resp.headers.get("location", ""))
+            resp.close()
+            refused = netguard.refusal(target)
+            if refused:
+                raise RefusedAddress(f"redirected to {target}: {refused}")
+            # 303, and 301/302 after a POST, become a GET, as browsers do.
+            if resp.status_code == 303 or (resp.status_code in (301, 302)
+                                           and method != "HEAD"):
+                method, json_body = ("GET" if method != "HEAD" else method), None
+            resp = self.session.request(method, target, json=json_body, headers=headers,
+                                        timeout=timeout, allow_redirects=False)
+        if resp.is_redirect:
+            raise RefusedAddress(f"more than {MAX_REDIRECTS} redirects")
+        return resp
 
     def get(self, url: str, **kw) -> dict:
         return self.request("GET", url, **kw)

@@ -62,6 +62,24 @@ class ScreenRequest(BaseModel):
         self.agency, self.recipient = agency, recipient
         return self
 
+    @model_validator(mode="after")
+    def websites_are_public(self) -> ScreenRequest:
+        """A contractor's website must be on the public internet. The server
+        fetches it, so an internal address here would have the server read
+        its own network for whoever asked (netguard.py, which checks again
+        with DNS before each fetch)."""
+        from ..netguard import refusal_for_domain
+
+        if len(self.domains) > 100:
+            raise ValueError("Give websites for at most 100 contractors.")
+        for name, domain in self.domains.items():
+            if len(domain) > 300:
+                raise ValueError(f"The website given for {name} is too long.")
+            reason = refusal_for_domain(domain)
+            if reason:
+                raise ValueError(f"The website given for {name} cannot be used: {reason}.")
+        return self
+
 
 class WatchlistRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)

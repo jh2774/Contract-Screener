@@ -36,7 +36,8 @@ def site(tmp_path, monkeypatch):
                 "FOCI_CACHE": str(tmp_path / "cache"), "FOCI_OUT": str(tmp_path / "out"),
                 "FOCI_PUBLIC": "true", "RESEND_API_KEY": "re_not_real",
                 "ALERTS_FROM": "alerts@contractscreener.com", "NOTICES_SEND": "true",
-                "FOCI_SCREEN_TIMES": "any"}
+                "FOCI_SCREEN_TIMES": "any",
+                "FOCI_PUBLIC_URL": "http://site.example"}
         for name in ENV:
             monkeypatch.delenv(name, raising=False)
         for k, v in {**base, **env}.items():

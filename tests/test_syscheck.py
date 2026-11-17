@@ -64,7 +64,7 @@ def test_every_setting_the_application_reads_is_one_the_check_knows():
                           source))
     # Set by the platform, not by whoever deploys.
     hosts = {"RENDER", "DYNO", "FLY_APP_NAME", "K_SERVICE", "WEBSITE_INSTANCE_ID", "VERCEL",
-             "VERCEL_PROJECT_PRODUCTION_URL"}
+             "VERCEL_PROJECT_PRODUCTION_URL", "RENDER_EXTERNAL_URL"}
     assert read - hosts - set(syscheck.SETTINGS) == set()
     assert syscheck.HOST_SPECIFIC <= set(syscheck.SETTINGS)
 

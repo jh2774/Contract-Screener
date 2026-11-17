@@ -118,8 +118,11 @@ class WebWatchConnector:
         self.skipped_robots: dict[str, str] = {}
 
     def _get(self, url: str) -> dict:
+        # public_only: the domain may have come from whoever asked for the
+        # screen, so neither it nor a redirect may lead inside the network
+        # this server sits on (netguard.py).
         return self.http.get(url, headers=self.HEADERS, timeout=self.TIMEOUT,
-                             max_retries=self.RETRIES)
+                             max_retries=self.RETRIES, public_only=True)
 
     def _browser_ready(self) -> bool:
         return bool(self.browser is not None and self.browser.available)

@@ -79,7 +79,12 @@ class RobotsPolicy:
         return self._hosts[host]
 
     def _load(self, host: str) -> HostRules:
-        resp = self.http.get(f"{host}/robots.txt", timeout=ROBOTS_TIMEOUT, max_retries=1)
+        # A company's own host, possibly named by whoever asked for the screen,
+        # so it must be on the public internet (netguard.py).
+        resp = self.http.get(f"{host}/robots.txt", timeout=ROBOTS_TIMEOUT, max_retries=1,
+                             public_only=True)
+        if str(resp.get("error") or "").startswith("refused:"):
+            return HostRules("deny_all", reason=resp["error"])
         status = int(resp.get("status") or 0)
 
         if 200 <= status < 300:
