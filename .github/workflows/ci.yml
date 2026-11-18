@@ -155,13 +155,16 @@ jobs:
       - name: Boot it the way Cloud Run does
         # Cloud Run chooses the port (8080), names the service and the deploy in
         # the environment, and the database is Postgres. This is as close to a
-        # first deploy there as a runner gets: if the image cannot start like
-        # this, it is cheaper to find out here.
+        # deploy there as a runner gets: if the image cannot start like this,
+        # it is cheaper to find out here. FOCI_PUBLIC_URL is set as
+        # docs/GOOGLE_CLOUD.md sets it; without it /health rightly warns that
+        # account emails cannot be sent.
         run: |
           docker run -d --name cloudrun --network host \
             -e PORT=8080 -e K_SERVICE=foci -e K_REVISION=foci-ci-00001 \
             -e DATABASE_URL=postgresql://foci:foci@localhost:5432/foci \
             -e FOCI_API_KEYS=ci:ci-key -e FOCI_INPROCESS_SCREENS=true \
+            -e FOCI_PUBLIC_URL=https://foci.example \
             -e FOCI_USER_AGENT="foci-screen CI (ci@example.org)" \
             foci-api:ci
           for i in $(seq 1 30); do
@@ -178,8 +181,9 @@ jobs:
           assert h['warnings'] == [], h['warnings']
           "
           curl -fsS -H 'Authorization: Bearer ci-key' http://localhost:8080/v1/overview > /dev/null
-          # Behind the host's proxy the app must believe the forwarded address:
-          # it puts it in alert emails and uses it to stay awake during a screen.
+          # Behind the host's proxy the app must accept the forwarded scheme and
+          # address: the scheme marks sign-in cookies Secure, and the address is
+          # what alert links use wherever FOCI_PUBLIC_URL is not set.
           curl -fsS -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: foci.example' \
             http://localhost:8080/health > /dev/null
           # The copy command ships in the image, since that is where a move runs it.
