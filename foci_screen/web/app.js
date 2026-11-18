@@ -1592,7 +1592,7 @@ function loadRecentRuns() {
  * open (offerScope asks whether the words name one). It used to speak only of
  * contractors, and offered to screen "Air Force Research Laboratory" as a
  * company (November 2026). */
-function screenThisFirm(q) {
+function screenThisFirm(q, closeShown = false) {
   if (!q) {
     return `<div class="card"><div class="empty">Type a contractor, an award, a
       contracting officer, an agency or an office to search what this site has
@@ -1601,7 +1601,7 @@ function screenThisFirm(q) {
   return `
     <div id="scope-match"></div>
     <div class="card">
-      <h2>Nothing here matches “${esc(q)}”</h2>
+      <h2>${closeShown ? "None of those?" : `Nothing here matches “${esc(q)}”`}</h2>
       <p class="muted">Search looks through what this site has already read: the
       contractors it has screened, their awards, the contracting officers named on
       them, and the agencies and offices that made them. Something it has never read
@@ -1724,6 +1724,9 @@ async function viewSearch(q, kind, offset) {
   const shown =
     (d.entities || []).length + (d.contracts || []).length +
     (d.officers || []).length + (d.agencies || []).length;
+  // Offered when no contractor has every word as typed: what the name may
+  // mean all the same, apart from the matches (Store.search_entities_loosely).
+  const closeEntities = d.close_entities || [];
 
   // On "All", a kind with more than one page links to its own tab.
   const seeAll = (key, k, label) =>
@@ -1757,7 +1760,12 @@ async function viewSearch(q, kind, offset) {
       <div class="sub">${count}${q ? "" : " — largest first"}</div>
     </div>
     <div class="tabs">${tabs}</div>
-    ${shown === 0 && !offset ? screenThisFirm(q) : ""}
+    ${closeEntities.length ? `<div class="card"><h2>Close matches</h2>
+      <p class="muted">No contractor here has every word of “${esc(q)}” as typed.
+      These may be the one you mean: the same name written another way, without a word
+      such as “Holdings”, or spelt slightly differently.</p>
+      ${entitiesTable(closeEntities)}</div>` : ""}
+    ${shown === 0 && !offset ? screenThisFirm(q, closeEntities.length > 0) : ""}
     ${section("Contractors", entitiesTable(d.entities || []), d.entities,
               "entities", "entity", "contractors")}
     ${section("Awards", contractsTable(d.contracts || []), d.contracts,

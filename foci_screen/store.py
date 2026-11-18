@@ -3874,6 +3874,39 @@ class Store:
             " FROM contracts WHERE tenant_id=? GROUP BY entity_key ORDER BY SUM(amount) DESC,"
             " entity_key LIMIT ?", (self.tenant_id, limit))
 
+    def search_entities_loosely(self, q: str, limit: int = 10) -> list[dict]:
+        """Contractors a name means when `search_entities` finds none with its
+        every word: written run together or apart, dotted, abbreviated, with a
+        word such as "Holdings" more (aliases.loose_matches), or misspelt
+        (aliases.close_matches). As `search_entities` gives them, best first,
+        each marked `close`."""
+        named = [(r["entity_key"], r["entity_name"] or "") for r in self.entity_names()]
+        keys = [k for k, _, _ in aliases.loose_matches(q, named, limit=limit)]
+        if len(keys) < limit:
+            keys += [k for k, _, _ in aliases.close_matches(
+                q, [n for n in named if n[0] not in keys], limit=limit - len(keys))]
+        if not keys:
+            return []
+        marks = ",".join("?" * len(keys))
+        rows = self._query(
+            "SELECT entity_key, MAX(entity_name) AS entity_name,"
+            " COUNT(*) AS contract_count, SUM(amount) AS obligated,"
+            " MAX(recipient_uei) AS uei,"
+            " MAX(country_of_incorporation) AS country_of_incorporation,"
+            " MAX(foreign_owned) AS foreign_owned"
+            f" FROM contracts WHERE tenant_id=? AND entity_key IN ({marks})"
+            " GROUP BY entity_key", (self.tenant_id, *keys))
+        order = {k: i for i, k in enumerate(keys)}
+        rows.sort(key=lambda r: order.get(r["entity_key"], len(order)))
+        latest = self.latest_severities([r["entity_key"] for r in rows])
+        for r in rows:
+            found = latest.get(r["entity_key"]) or {}
+            r["severity"] = found.get("severity")
+            r["score"] = found.get("score")
+            r["last_screened"] = found.get("created_at")
+            r["close"] = True
+        return rows
+
     def latest_severity(self, entity_key: str) -> dict:
         """The latest finding's severity and date for one contractor, or {}."""
         return self._one("SELECT severity, created_at FROM findings WHERE tenant_id=? AND"

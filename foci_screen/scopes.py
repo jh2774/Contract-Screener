@@ -203,8 +203,13 @@ def month_range(month: str) -> tuple[str, str]:
 #   8  16 Nov 2026: an 8-K's Item 2.03 (a new debt) weighed as Item 1.01 is — a
 #      reason to look, not a conclusion — so a large company's routine notes
 #      are no longer a MEDIUM flag on every subsidiary that holds an award
+#   9  18 Nov 2026: at an established company ($1 billion in revenue, or in
+#      the awards read for it) borrowing, credit agreements, deals, work
+#      abroad, passive shareholders and its finances are shown, not rated
+#      (engine.as_established); and a screen of a company named screens the
+#      recipients of that name, not every name USAspending's search returns
 # Once a version is deployed, a further change takes the next number.
-RULES_VERSION = 8
+RULES_VERSION = 9
 
 
 def rescreen_before(days: int = 30, now: datetime | None = None) -> str:

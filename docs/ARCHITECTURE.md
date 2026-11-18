@@ -69,7 +69,10 @@ every push, and keeps a backup of the daily alert check (`.github/workflows/aler
    RQ worker. All three end up in `jobs.run_screen_job`.
 2. **Awards and contractors.** `pipeline.Screener.run` reads awards
    (`connectors/usaspending.py`), adds the contracting officer from FPDS, and groups them by
-   contractor. A contractor's key is its UEI, upper-cased, or its name when it has none.
+   contractor. A contractor's key is its UEI, upper-cased, or its name when it has none. A
+   screen of a company named keeps only the recipients of that name
+   (`pipeline.named_recipients`, `aliases.how_named`): USAspending's search also returns
+   names that merely contain the letters.
 3. **Evidence.** `Screener._gather` asks each source in turn, each wrapped in `step()`, which
    records in the finding's **coverage** whether that source was read, not read and why, or
    only partly read. A failing source never stops the others, and never reads as "nothing
@@ -78,7 +81,9 @@ every push, and keeps a backup of the daily alert check (`.github/workflows/aler
    and says whether it is new, changed or the same as last time.
 5. **Rules.** `risk/engine.py` runs the rules over each document and its change, and
    `build_finding` adds the signals up into a rating, with caps: finance signals alone never
-   rate a contractor above medium.
+   rate a contractor above medium. At an established company ($1 billion in revenue, or in
+   the awards read for it: `Screener._established`) the flags of ordinary business are kept
+   at INFO, unrated (`engine.as_established`).
 6. **Notices.** `jobs.raise_notices`, guided by `policy.py`, drafts notices for findings
    worth one. They wait on the Notices page for a person.
 7. **Alerts.** The daily check (`alerts.py`) emails each alert list what is new for its

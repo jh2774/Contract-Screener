@@ -17,6 +17,8 @@ substring search rather than to an error.
 """
 from __future__ import annotations
 
+import re
+
 # Alias -> the spellings that should match it. Lower case throughout; matching
 # is substring, so "navy" reaches "Department of the Navy".
 AGENCY_ALIASES: dict[str, tuple[str, ...]] = {
@@ -220,3 +222,130 @@ def close_matches(query: str, names: list[tuple[str, str]], limit: int = 5,
             found.append((key, name, total / len(wanted)))
     found.sort(key=lambda f: -f[2])
     return found[:limit]
+
+
+# ------------------------------------------------- what a typed name means
+# A name is written many ways that are the same name: "NanoNuclear" and NANO
+# NUCLEAR ENERGY INC., "Shield A.I." and SHIELD AI INC, "Boeing Aerospace Ops"
+# and BOEING AEROSPACE OPERATIONS, INC. And a name can hold a typed word
+# without being that company: USAspending's recipient search finds "apex"
+# inside CAPEX CONSTRUCTION LLC. These say which is which, word by word.
+
+# Shortenings that are not the start of the word they stand for ("ops" is not
+# how "operations" begins). Those that are — "tech", "sys", "lab" — match as
+# the start of a word anyway, where a start is allowed.
+ABBREVIATIONS = {
+    "ops": "operations", "opns": "operations", "intl": "international",
+    "svc": "services", "svcs": "services", "srvcs": "services", "mfg": "manufacturing",
+    "natl": "national", "assoc": "associates", "assocs": "associates",
+    "mgmt": "management", "govt": "government", "engr": "engineering",
+    "engrg": "engineering", "labs": "laboratories", "bros": "brothers",
+    "ctr": "center",
+}
+
+# How a contractor's name answers a name somebody typed, best first.
+SAME_NAME = 0       # the same name, legal form, case, punctuation and spacing aside
+STARTS_WITH = 1     # it begins with what was typed, at the end of a word
+HAS_THE_WORDS = 2   # every word typed is one of its words
+NOT_NAMED = 3       # none of these: "Apex" of CAPEX CONSTRUCTION LLC
+
+_DOTTED = re.compile(r"\b((?:[a-z0-9]\.){2,})")
+
+
+def name_words(name: str) -> list[str]:
+    """A company name's words for comparing names: lower case, "&" read as
+    "and", dotted initials joined ("A.I." is "ai", "L.L.C." is "llc"), split at
+    any other punctuation, and legal forms left out unless nothing else is."""
+    text = (name or "").lower().replace("&", " and ").replace("'", "").replace("’", "")
+    text = _DOTTED.sub(lambda m: m.group(1).replace(".", "") + " ", text)
+    found = re.findall(r"[a-z0-9]+", text)
+    kept = [w for w in found if w not in CORPORATE_SUFFIXES]
+    return kept or found
+
+
+def _canon(word: str) -> str:
+    return ABBREVIATIONS.get(word, word)
+
+
+def _ends(words: list[str]) -> set[int]:
+    """Where each word ends in the words run together."""
+    ends, at = set(), 0
+    for w in words:
+        at += len(w)
+        ends.add(at)
+    return ends
+
+
+def _run_of_words(typed: str, words: list[str]) -> bool:
+    """Whether `typed` (run together) is a run of whole consecutive words of
+    the name, also run together: "nanonuclear" of NANO NUCLEAR ENERGY, "nano
+    nuclear" of NANONUCLEAR. Never part of a word: "spacesystems" is not a run
+    of SPACEX SYSTEMS."""
+    starts = {0} | _ends(words)
+    joined = "".join(words)
+    at = joined.find(typed)
+    while at != -1:
+        if at in starts and at + len(typed) in starts:
+            return True
+        at = joined.find(typed, at + 1)
+    return False
+
+
+def how_named(typed: str, name: str, *, word_starts: bool = False) -> int:
+    """How `name` answers the company name `typed`: SAME_NAME, STARTS_WITH,
+    HAS_THE_WORDS or NOT_NAMED.
+
+    `word_starts` lets a typed word be the start of one of the name's words
+    ("tech" of TECHNOLOGIES, "lock" of LOCKHEED), as it is in a search box
+    while somebody is still typing. A screen is asked of a whole name, so
+    there a word must be a whole word."""
+    want = [_canon(w) for w in name_words(typed)]
+    have = [_canon(w) for w in name_words(name)]
+    if not want or not have:
+        return NOT_NAMED
+    joined_want, joined_have = "".join(want), "".join(have)
+    if joined_want == joined_have:
+        return SAME_NAME
+    if joined_have.startswith(joined_want) and len(joined_want) in _ends(have):
+        return STARTS_WITH
+    if _run_of_words(joined_want, have):
+        return HAS_THE_WORDS
+
+    def found(word: str) -> bool:
+        if word in have:
+            return True
+        return word_starts and len(word) >= 3 and any(h.startswith(word) for h in have)
+
+    if all(found(w) for w in want):
+        return HAS_THE_WORDS
+    if word_starts and joined_have.startswith(joined_want) and len(joined_want) >= 3:
+        return STARTS_WITH         # still typing the last word: "nanonuc"
+    return NOT_NAMED
+
+
+def loose_matches(query: str, names: list[tuple[str, str]],
+                  limit: int = 5) -> list[tuple[str, str, int]]:
+    """Contractors a name typed means when none has every word as typed:
+    words run together or apart ("NanoNuclear", "Air Vev"), initials dotted
+    or not ("Shield A.I."), an abbreviation ("Boeing Aerospace Ops"); failing
+    those, the same name without a word such as "Holdings" or "Group" that
+    most company names could carry ("Virtuix Holdings" for VIRTUIX INC).
+    `names` is (key, name) in the order to offer them; returns (key, name,
+    how), best first. Misspellings are `close_matches`'s."""
+    from .connectors.screening_lists import GENERIC
+
+    typed = name_words(query)
+    if not typed or sum(len(w) for w in typed) < 3:
+        return []
+    tries = [query]
+    plain = [w for w in typed if w not in GENERIC and _canon(w) not in GENERIC]
+    if plain and plain != typed and sum(len(w) for w in plain) >= 3:
+        tries.append(" ".join(plain))
+    for attempt in tries:
+        found = [(key, name, how_named(attempt, name or "", word_starts=True))
+                 for key, name in names]
+        found = [f for f in found if f[2] != NOT_NAMED]
+        if found:
+            found.sort(key=lambda f: f[2])          # stable: the given order within each
+            return found[:limit]
+    return []

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
 
+from . import aliases
 from . import financials as financials_mod
 from . import people as people_mod
 from . import people_sources as people_sources_mod
@@ -176,6 +177,8 @@ class Screener:
 
         ranked = sorted(by_entity.items(),
                         key=lambda kv: -sum(c.award_amount for c in kv[1]))
+        if opts.recipient:
+            ranked = named_recipients(opts.recipient, ranked, result.notes)
         selected = ranked[:opts.max_entities]
         progress(f"  screening top {len(selected)} contractor(s) by obligated value.")
 
@@ -1010,6 +1013,15 @@ class Screener:
             progress(f"  {before - len(signals)} signal(s) in categories not "
                      f"screened here.")
 
+        # A company this size borrows, buys, sells and works abroad as a
+        # matter of course; those flags are kept but not rated (before any
+        # compound forms from them).
+        established = self._established(entity, contracts)
+        if established:
+            engine.as_established(signals, established)
+            progress(f"  an established company ({established}): its routine flags "
+                     f"are not rated.")
+
         # First time we see an entity everything looks "new"; that would mark a
         # baseline scan as urgent. Damp it unless the evidence is independently strong.
         # "First time" is the first screen, not the first finding: asked by
@@ -1056,6 +1068,25 @@ class Screener:
                 return None
         return finding
 
+    def _established(self, entity: Entity, contracts: list[Contract]) -> str:
+        """Why this contractor is an established company, or "": a year's
+        revenue of $1 billion or more in the statements its screen read (its
+        own, or its parent's whose filings are read as its), or $1 billion or
+        more in the federal awards read for it."""
+        found = self.store.financials(entity.key()) if hasattr(self.store, "financials") \
+            else None
+        stmt = (found or {}).get("statements") or {}
+        revenue = (stmt.get("figures") or {}).get("revenue")
+        if stmt.get("source") == "xbrl" and not stmt.get("stale") and revenue \
+                and revenue >= engine.ESTABLISHED_REVENUE:
+            who = stmt.get("company") or "its parent"
+            year = f" for the year to {stmt['year_end']}" if stmt.get("year_end") else ""
+            return f"{who} reported {engine.billions(revenue)} in revenue{year}"
+        awarded = sum(c.award_amount or 0 for c in contracts if not c.is_subaward)
+        if awarded >= engine.ESTABLISHED_AWARDS:
+            return f"it holds {engine.billions(awarded)} in the federal awards read for it"
+        return ""
+
     def _policy(self) -> screening.ScreeningPolicy:
         """The policy this run screens under, read once per run: the tenant's,
         with the watchlist's own settings on top when a watchlist started it."""
@@ -1065,6 +1096,49 @@ class Screener:
                                           getattr(self, "_watchlist_id", ""))
             self._cached_policy = cached
         return cached
+
+
+def named_recipients(typed: str, ranked: list[tuple[str, list[Contract]]],
+                     notes: list[str]) -> list[tuple[str, list[Contract]]]:
+    """Of the recipients USAspending found for a company named `typed`, those
+    that are that company, best named first and, within that, largest first.
+
+    USAspending's recipient search matches the words inside other words and
+    under other names: "Apex" brought back CAPEX CONSTRUCTION LLC, and
+    "Leidos" brought back Dynetics, ahead of awards to Leidos itself (November
+    2026). A screen of a company is a screen of a company of that name; the
+    rest are named in `notes`, with what would screen them. A UEI typed is
+    the recipient it identifies."""
+    want = typed.strip().upper()
+    graded = []
+    for key, contracts in ranked:
+        first = contracts[0]
+        how = (aliases.SAME_NAME if want and want == (first.recipient_uei or "").upper()
+               else aliases.how_named(typed, first.recipient_name))
+        graded.append((how, key, contracts))
+    kept = sorted((g for g in graded if g[0] != aliases.NOT_NAMED), key=lambda g: g[0])
+    others = [g[2][0] for g in graded if g[0] == aliases.NOT_NAMED]
+    if others:
+        listed = "; ".join(f"{c.recipient_name} (UEI {c.recipient_uei})" if c.recipient_uei
+                           else c.recipient_name for c in others[:5])
+        more = f", and {len(others) - 5} more" if len(others) > 5 else ""
+        notes.append(
+            (f"Not screened: USAspending's search for “{typed}” also found awards "
+             if kept else
+             f"Nothing screened: no recipient named “{typed}” was found. "
+             f"USAspending's search for it found awards ")
+            + f"to {listed}{more}, whose names are not “{typed}”. If one of them "
+              f"is the company you mean, under another name or its parent's, screen it by "
+              f"its UEI.")
+    distinct = list(dict.fromkeys(" ".join(aliases.name_words(c[0].recipient_name))
+                                  for _, _, c in kept))
+    if kept and kept[0][0] != aliases.SAME_NAME and len(distinct) > 1:
+        notes.append(
+            f"“{typed}” is part of the name of {len(distinct)} different "
+            f"companies here; those whose names begin with it were screened first, the "
+            f"largest by award value first. To screen one in particular, give its full "
+            f"name or its UEI.")
+    return [(key, contracts) for _, key, contracts in kept]
 
 
 def _plain(name: str) -> str:

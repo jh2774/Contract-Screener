@@ -3295,16 +3295,18 @@ def suggest(q: str = Query("", max_length=120),
                       "key": row["entity_key"], "severity": row.get("severity"),
                       "detail": _awards(row.get("contract_count"))})
     if len(local) < 6:
-        # A name typed with a slip — "lockhed", "raythoen" — finds nothing
-        # word for word. The nearest screened names are offered instead, and
-        # say that they are a guess.
+        # A name typed another way — "NanoNuclear", "Virtuix Holdings" — or
+        # with a slip — "lockhed", "raythoen" — finds nothing word for word.
+        # The nearest screened names are offered instead, and say that they
+        # are a guess (Store.search_entities_loosely).
         seen = {item["key"] for item in local}
-        named = {r["entity_key"]: r for r in store.entity_names()}
-        for key, name, _score in aliases.close_matches(
-                q, [(k, r["entity_name"]) for k, r in named.items() if k not in seen],
-                limit=6 - len(local)):
-            local.append({"kind": "entity", "label": name, "key": key, "close": True,
-                          "detail": "close match · " + _awards(named[key]["contract_count"])})
+        for row in store.search_entities_loosely(q, limit=6 + len(seen)):
+            if row["entity_key"] in seen or len(local) >= 6:
+                continue
+            local.append({"kind": "entity", "label": row["entity_name"],
+                          "key": row["entity_key"], "close": True,
+                          "severity": row.get("severity"),
+                          "detail": "close match · " + _awards(row.get("contract_count"))})
     for row in store.search_officers(q, limit=3):
         local.append({"kind": "officer", "label": row.get("ko_name") or row["ko_email"],
                       "key": row["ko_email"], "detail": row.get("agency") or ""})
@@ -3373,6 +3375,13 @@ def search(request: Request, q: str = Query("", max_length=200),
         body[name] = rows[:limit]
     if "entities" in body:
         _with_ratings(store, body["entities"])
+        if q and not offset and not body["entities"]:
+            # No contractor has every word as typed. Those the name may mean
+            # all the same ("NanoNuclear", "Virtuix Holdings", "lockhed") are
+            # offered apart, as close matches, so a search is never answered
+            # "nothing here" about a contractor that is here.
+            body["close_entities"] = _with_ratings(
+                store, store.search_entities_loosely(q, limit=min(limit, 10)))
     if kind == "all" and not q:
         body["contracts"] = []
         more["contracts"] = False

@@ -1517,6 +1517,67 @@ def as_baseline(signals: list[Signal]) -> list[Signal]:
     return signals
 
 
+# ------------------------------------------------- an established company
+# A company this size, or this deep in federal programmes, borrows, signs
+# credit agreements, buys and sells businesses, works abroad and has index
+# funds among its shareholders as a matter of course. Flagged for those, Boeing
+# and Booz Allen were rated MEDIUM with nothing in the news (November 2026):
+# the rules were reading ordinary business as risk. For them those flags are
+# shown but not rated. What would be news at any size still is: sanctions and
+# exclusions, a change of control, bankruptcy or a default, a holder that may
+# seek control (Schedule 13D), a holder from China, Russia, Iran or North
+# Korea, foreign ownership recorded on its awards, and its own filings
+# doubting it can carry on.
+ESTABLISHED_REVENUE = 1_000_000_000     # a year's revenue, in its own statements
+ESTABLISHED_AWARDS = 1_000_000_000      # or federal awards, in those read for it
+ROUTINE_WHEN_ESTABLISHED = {
+    "EDGAR-8K-1.01", "EDGAR-8K-2.01", "EDGAR-8K-2.03", "EDGAR-8K-3.02",
+    "IPCOL-01", "IPXFER-01",
+    "FOCI-MENTION-01", "FOCI-JURIS-01", "FOCI-JURIS-02",
+    "STRUCT-FOREIGN-FUNDING-01",
+}
+ESTABLISHED_NOTE = (
+    "Not counted in the rating: {why}. For a company that size, borrowing, buying and "
+    "selling businesses, working abroad and having investment funds among its "
+    "shareholders are ordinary business. Sanctions, exclusions, a change of control, "
+    "bankruptcy or default, a holder that may seek control, and doubt in its own filings "
+    "that it can carry on would still count.")
+
+
+def routine_when_established(signal: Signal) -> bool:
+    """Whether this flag describes ordinary business at an established company."""
+    if signal.category == "FINANCE":
+        return signal.rule_id != "FIN-GOING-CONCERN-01"
+    if signal.rule_id in ("FOCI-OWNER-01", "FOCI-IAPD-01"):
+        # A passive holding, or a holder's adviser, abroad — unless it is in a
+        # country of concern itself.
+        covered = lex.jurisdiction_tier(signal.jurisdiction) == "covered"
+        passive = signal.rule_id == "FOCI-IAPD-01" or _passive_holding(signal)
+        return passive and not covered
+    return signal.rule_id in ROUTINE_WHEN_ESTABLISHED
+
+
+def as_established(signals: list[Signal], why: str) -> list[Signal]:
+    """An established company's routine flags kept for the record, rated INFO
+    at no weight, saying why (`why`: "The Boeing Company reported $66.5
+    billion in revenue for the year to 2025-12-31"). The rest are untouched."""
+    if not why:
+        return signals
+    note = ESTABLISHED_NOTE.format(why=why)
+    for s in signals:
+        if routine_when_established(s):
+            s.severity, s.score = "info", 0.0
+            s.rationale = f"{s.rationale} {note}".strip()
+    return signals
+
+
+def billions(amount: float) -> str:
+    """$66.5 billion, $1.2 billion, $850 million."""
+    if amount >= 1e9:
+        return f"${amount / 1e9:,.1f} billion"
+    return f"${amount / 1e6:,.0f} million"
+
+
 def dedupe(signals: list[Signal]) -> list[Signal]:
     seen: set[tuple] = set()
     out: list[Signal] = []

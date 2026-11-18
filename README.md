@@ -398,6 +398,15 @@ whole feed. Four mechanisms hold precision:
 - *Corroboration cap.* Composite severity may exceed the worst individual signal by at most one
   band, and only when two signals independently reach it. A pile of weak hits cannot manufacture
   a CRITICAL.
+- *Established companies.* A contractor with $1 billion or more in a year's revenue (in its own
+  or its parent's SEC statements) or in the federal awards read for it borrows, signs credit
+  agreements, buys and sells businesses, works abroad and has index funds among its
+  shareholders as a matter of course. Those flags — 8-K Items 1.01, 2.01, 2.03 and 3.02, IP
+  collateral and transfer wording, countries named in its filings, foreign-funded (FMS) awards,
+  passive holders outside China, Russia, Iran and North Korea, and its financial ratios — are
+  shown at INFO and not rated (`engine.as_established`). Sanctions and exclusions, a change of
+  control, bankruptcy or default, a Schedule 13D, foreign ownership on its awards and a
+  going-concern doubt still rate as for anyone.
 
 **False negatives are the reason the tool exists.** `tools/positive_control.py` runs the live
 connectors against registrants known to have filed an Intellectual Property Security Agreement
@@ -1218,6 +1227,18 @@ The search box suggests as you type, from two places that mean different things:
 * **Not screened here yet** — contractors that exist in federal contracting but have never
   been screened on this deployment, from USAspending's recipient autocomplete. Choosing one
   offers to screen it.
+
+When no contractor here has every word as typed, the box and the results page offer **close
+matches**: the same name written run together or apart ("NanoNuclear", "Air Vev"), with dotted
+initials ("Shield A.I."), abbreviated ("Boeing Aerospace Ops"), without a word such as
+"Holdings" or "Group", or misspelt ("lockhed") — `aliases.loose_matches` and `close_matches`.
+
+**Screening a company by name screens companies of that name.** USAspending's recipient search
+also finds the word inside other words and under parents' names ("Apex" found CAPEX
+CONSTRUCTION LLC; "Leidos" found Dynetics). A screen of a company named takes the recipients
+whose name is the one typed first, then those that start with it, then those that hold its
+words; the rest are listed in the screen's notes with their UEIs, which screen them
+(`pipeline.named_recipients`).
 
 **Typing never screens anything.** A screen takes minutes and walks half a dozen government
 APIs; one per keystroke would be both absurd and a rude way to treat a public service.
