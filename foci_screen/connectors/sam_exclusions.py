@@ -41,6 +41,9 @@ LIST_URL = ("https://sam.gov/api/prod/fileextractservices/v1/api/listfiles"
 DOWNLOAD_URL = ("https://sam.gov/api/prod/fileextractservices/v1/api/download/"
                 "Exclusions/Public%20V2/{name}?privacy=Public")
 PAGE_URL = "https://sam.gov/data-services/Exclusions/Public%20V2?privacy=Public"
+# The first line of an exclusion document's text; the record's fields follow.
+# Stored records from before 18 November 2026 also name the extract here.
+EXCLUSION_HEADER = "SAM.gov exclusion record"
 
 # A person, not a business. Matched only by UEI or CAGE, never by name: a
 # contractor sharing a name with an excluded individual says nothing.
@@ -218,8 +221,12 @@ class SAMExclusionsConnector:
             key=f"samexcl:{row['sam_number'] or row['uei'] or row['norm']}",
             title=f"SAM exclusion — {row['name']}",
             url=PAGE_URL,
-            text=(f"SAM.gov exclusion record ({self.file_name or 'public extract'}):\n"
-                  f"{text}"),
+            # The record alone. The extract's file name changes every day
+            # (…_Extract_V2_26320.ZIP); written into the text it made each
+            # exclusion a changed document every day, and Beacon Industries was
+            # notified and emailed again on 10, 13, 14 and 16 November 2026 for
+            # one unchanged exclusion. Which file it came from is in `meta`.
+            text=f"{EXCLUSION_HEADER}:\n{text}",
             published=record.get("Active Date", ""),
             doc_type="exclusion",
             meta={"match_basis": basis, "whose": whose,

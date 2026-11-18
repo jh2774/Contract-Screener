@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, replace
 
 from ..connectors import edgar_codes
+from ..connectors.sam_exclusions import EXCLUSION_HEADER
 from ..models import SEVERITY_ORDER, Change, Contract, Document, Entity, Finding, Signal
 from . import lexicon as lex
 
@@ -883,11 +884,27 @@ def rule_sam_exclusion(doc: Document, ctx: RuleContext) -> list[Signal]:
                             f"SAM.gov has the contractor's name: {what}.",
                             "No UEI or CAGE ties the record to this contractor.")
         rationale = f"Confirm the identifiers before relying on it. {rules}"
+    # The evidence is the whole record, as SAM.gov asks, even when only part of
+    # it changed: a quote of the changed lines alone gave the flag a new
+    # identity every time the extract's name in its first line changed. A
+    # changed record is news only if one of its own fields changed — a type, an
+    # agency, a date — and then those fields come first, so that the flag's
+    # identity (its rule and the start of its evidence) changes with them
+    # (November 2026).
+    record = meta.get("_context_text") or doc.text
+    if doc.text == record:                  # first seen, or read whole
+        is_new, evidence = ctx.is_new, record
+    else:                                   # changed since it was last read
+        changed = [line for line in doc.text.splitlines()
+                   if line.strip() and not line.startswith(EXCLUSION_HEADER)]
+        is_new = ctx.is_new and bool(changed)
+        evidence = "\n".join([*changed, record]) if changed else record
+    ctx = replace(ctx, is_new=is_new)
     score = _score("SANCTIONS", ctx, mult)
     return [Signal(
         rule_id=rule_id, category="SANCTIONS", severity=_sev(score), score=score,
-        title=title, summary=summary, rationale=rationale, evidence=doc.text[:1500],
-        source="sam_exclusions", source_url=doc.url, is_new=ctx.is_new)]
+        title=title, summary=summary, rationale=rationale, evidence=evidence[:1500],
+        source="sam_exclusions", source_url=doc.url, is_new=is_new)]
 
 
 def rule_adviser_foreign_domicile(doc: Document, ctx: RuleContext) -> list[Signal]:
@@ -1278,7 +1295,11 @@ def evaluate_documents(docs: list[tuple[Document, Change | None]],
             # ten chances to forget it.
             for signal in fired:
                 signal.document_key = doc.key
-                signal.change = change_note
+                # What changed, said only of a flag that is news: an exclusion
+                # whose record is the same but for its first line is not one
+                # (rule_sam_exclusion), and "text added" would say it was.
+                signal.change = change_note if signal.is_new or change is None \
+                    or change.kind != "modified" else ""
             signals.extend(fired)
     return signals
 
